@@ -3120,6 +3120,19 @@
       if (++secTick % 60 === 0) renderApplet("quota"); // keep cycle math fresh
     }, 1000);
 
+    // Another tab (or the optional local server, see server/) saved a newer
+    // state: adopt it. renderApplets() is focus-safe; the grid is only rebuilt
+    // when the card layout itself changed.
+    window.addEventListener("storage", (e) => {
+      if (e.key !== STORAGE_KEY || !e.newValue) return;
+      let next;
+      try { next = normalizeState(JSON.parse(e.newValue)); } catch (_) { return; }
+      const layoutChanged = JSON.stringify(next.applets) !== JSON.stringify(state.applets);
+      state = next;
+      applyTheme(); applyGridColumns();
+      if (layoutChanged) renderGrid(); else renderApplets();
+    });
+
     // Keyboard nicety: press "/" to jump to the add-task field.
     document.addEventListener("keydown", (e) => {
       if (e.key === "/" && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && !dlg.open) {

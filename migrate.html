@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>migrate · tarmac</title>
+<!--
+  One-time helper for moving to the optional local server (see README, "Local
+  server"). Open this file the same way you open index.html today (file://):
+  it reads the three tarmac keys from this browser's storage and downloads
+  them as one file, which `node server/server.js import <file>` loads.
+  It only reads; nothing in your browser storage is changed.
+-->
+<style>
+  body { font: 15px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; max-width: 640px; margin: 48px auto; padding: 0 16px; }
+  button { font: inherit; padding: 8px 16px; border-radius: 8px; border: 1px solid #888; cursor: pointer; }
+  code { background: rgba(127,127,127,.18); padding: 1px 5px; border-radius: 4px; }
+  li { margin: 4px 0; }
+</style>
+</head>
+<body>
+  <h1>Move tarmac data to the local server</h1>
+  <p>Found in this browser:</p>
+  <ul id="found"></ul>
+  <p><button id="go">Download tarmac-migration.json</button></p>
+  <p>Then, in the tarmac folder, run:</p>
+  <p><code>node server/server.js import &lt;path to tarmac-migration.json&gt;</code></p>
+  <p>and open <code>http://localhost:4747</code>.</p>
+
+<script>
+(function () {
+  "use strict";
+  const KEYS = { "tarmac:state": "Dashboard", "tarmac:tasks": "Task board", "tarmac:releases": "Release calendar" };
+  const docs = {};
+  const found = document.getElementById("found");
+  Object.keys(KEYS).forEach(key => {
+    let raw = null;
+    try { raw = localStorage.getItem(key); } catch (e) { /* storage blocked */ }
+    const li = document.createElement("li");
+    li.textContent = KEYS[key] + ": " + (raw ? Math.ceil(raw.length / 1024) + " KB" : "nothing saved");
+    found.appendChild(li);
+    if (raw) docs[key] = raw;
+  });
+
+  const go = document.getElementById("go");
+  if (!Object.keys(docs).length) go.disabled = true;
+  go.addEventListener("click", () => {
+    const out = { format: "tarmac-migration", version: 1, exportedAt: new Date().toISOString(), docs };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(out)], { type: "application/json" }));
+    const a = document.createElement("a");
+    a.href = url; a.download = "tarmac-migration.json";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+})();
+</script>
+</body>
+</html>

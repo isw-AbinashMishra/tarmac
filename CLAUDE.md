@@ -7,7 +7,8 @@ Guidance for Claude Code working in this repo.
 **tarmac** — a personal developer dashboard. The entire app is ONE self-contained
 file, `index.html` (inline CSS + JS, vanilla, no framework). It must run when opened
 directly via `file://` as a Chrome homepage / pinned tab. `README.md` is user docs;
-`tarmac-config.example.json` is an importable example backup.
+`tarmac-config.example.json` is an importable example backup. `tasks.html` and
+`releases.html` are sibling pages with their own storage keys.
 
 ## Golden rules (do not break these)
 
@@ -31,6 +32,31 @@ directly via `file://` as a Chrome homepage / pinned tab. `README.md` is user do
   saving on keystroke, use `mutate(fn, { render: false })`.
 - **Match the surrounding style:** small functions, clear names, comments at the existing
   density. No golf.
+
+## The optional local server (`server/`)
+
+`node server/server.js` serves the same pages at `http://localhost:4747` and stores
+their data in SQLite (`node:sqlite`, zero npm deps — keep it that way). The golden
+rules above still hold: the pages must keep working from `file://` with no server.
+
+- **The pages don't know about the server.** `server.js` injects the saved documents
+  and `server/sync-client.js` at the top of `<head>` when it serves a page. The client
+  hydrates `localStorage` before the page boots, pushes every write to the three keys
+  (`tarmac:state`, `tarmac:tasks`, `tarmac:releases`), and delivers outside changes as
+  a normal `storage` event. So: pages keep using `localStorage`; never add `fetch()`
+  calls or server checks to `index.html` / `tasks.html` / `releases.html`.
+- **Each page must handle a `storage` event for its own key** (re-read + re-render) —
+  that is how changes from Claude/MCP or another browser appear without a reload.
+- **Derived tables are rebuilt on every save** in `project()` (search index) and
+  `archiveDaily()` (never-pruned daily archive). If you add a searchable field or a
+  day-scoped applet, add it there, to `summarize()` and to `server/history.html`.
+- **Schema changes to the database:** append a new string to `MIGRATIONS` (never edit
+  an old one); `PRAGMA user_version` tracks which have run.
+- **MCP tools** write whole documents via `saveObj()`; any shape they produce must
+  survive the page's `normalize*()`.
+- Don't put literal `</script>` in `sync-client.js` — it is inlined into a script tag.
+- Check each with `node --check` (`server/server.js`, `server/sync-client.js`), then run it against
+  a scratch database: `TARMAC_DATA=<temp dir> TARMAC_PORT=4799 node server/server.js`.
 
 ## Navigating the file for surgical edits
 
