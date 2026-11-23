@@ -234,6 +234,7 @@
     background: linear-gradient(hsl(var(--hs) 50% / .18), hsl(var(--hs) 50% / .18)), hsl(var(--card));
   }
   html.dark .sh, html.dark .fc { --tl: 80%; }
+  .sh.experiment, .fc.experiment { --hs: 320 65%; }
   .sh.planned, .fc.planned { --hs: 265 65%; }
   .sh.progress, .fc.progress { --hs: 210 85%; }
   .sh.hold, .fc.hold { --hs: 32 90%; }
@@ -358,9 +359,9 @@
   //  tarmac:state is never written from here.
   // ════════════════════════════════════════════════════════════════════
   const KEY = "tarmac:initiatives";
-  const VERSION = 4; // v3: horizon became status. v4: live flag on initiatives
+  const VERSION = 5; // v3: horizon became status. v4: live flag on initiatives. v5: Experimentation status
   const JIRA = "https://insightsoftware.atlassian.net/browse/";
-  const STATUSES = [["proposed", "Proposed"], ["planned", "Planned"], ["progress", "In progress"], ["hold", "On hold"], ["done", "Done"]];
+  const STATUSES = [["experiment", "Experimentation"], ["proposed", "Proposed"], ["planned", "Planned"], ["progress", "In progress"], ["hold", "On hold"], ["done", "Done"]];
   // Zone width: "auto" follows how many stickies the zone holds, "1".."4" pins it
   // to that many stickies wide, "full" takes the whole row.
   const ZONE_WIDTHS = [["auto", "Auto width"], ["1", "1 wide"], ["2", "2 wide"], ["3", "3 wide"], ["4", "4 wide"], ["full", "Full row"]];
