@@ -82,7 +82,7 @@
     background: linear-gradient(135deg, hsl(210 40% 88%), hsl(260 30% 90%), hsl(320 20% 92%));
     background-attachment: fixed;
   }
-  html.liquid-glass .topbar, html.liquid-glass .panel {
+  html.liquid-glass .topbar, html.liquid-glass .menu-items {
     background: hsla(var(--card));
     backdrop-filter: blur(20px) saturate(1.4);
     -webkit-backdrop-filter: blur(20px) saturate(1.4);
@@ -102,9 +102,6 @@
   a { color: inherit; }
   h1, h2, h3 { margin: 0; font-weight: 600; letter-spacing: -0.01em; }
   .spacer { flex: 1; }
-  .muted { color: hsl(var(--muted-foreground)); }
-  .kicker { font-size: 10.5px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: hsl(var(--muted-foreground)); }
-  .empty { color: hsl(var(--muted-foreground)); font-size: 13px; padding: 8px 2px; }
 
   /* ── Top bar ────────────────────────────────────────────────────────── */
   .topbar {
@@ -133,8 +130,16 @@
   .btn--primary:hover { background: hsl(var(--primary)); opacity: .9; }
   .btn--ghost { border-color: transparent; background: transparent; }
   .btn--sm { height: 26px; padding: 0 8px; font-size: 12px; }
-  .btn--icon { width: 26px; padding: 0; }
-  .btn.is-on { background: hsl(var(--muted)); border-color: hsl(var(--input)); }
+
+  /* "⋯" menu in the top bar: the rarely used actions (theme, export, import). */
+  .menu { position: relative; }
+  .menu summary { list-style: none; }
+  .menu summary::-webkit-details-marker { display: none; }
+  .menu-items {
+    position: absolute; right: 0; top: calc(100% + 6px); z-index: 10; display: grid; gap: 2px; padding: 6px; min-width: 190px;
+    background: hsl(var(--card)); border: 1px solid hsl(var(--border)); border-radius: 10px; box-shadow: var(--shadow-md);
+  }
+  .menu-items .btn { justify-content: flex-start; border-color: transparent; }
 
   dialog { border: 1px solid hsl(var(--border)); border-radius: var(--radius); padding: 18px; width: min(440px, 92vw);
     background: hsl(var(--card)); color: hsl(var(--foreground)); box-shadow: var(--shadow-md); }
@@ -154,7 +159,7 @@
 
   [hidden] { display: none !important; }
   main { padding: 18px 20px 48px; display: grid; gap: 20px; }
-  .sechead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin-bottom: 8px; }
+  #hint { margin-bottom: 8px; }
   .hint { font-size: 12.5px; color: hsl(var(--muted-foreground)); }
 
   .wb {
@@ -163,6 +168,14 @@
   .wb svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; overflow: visible; }
   .wb svg .ln { fill: none; stroke: hsl(var(--ink)); stroke-width: 1.7; stroke-linecap: round; }
   .wb svg .hd { fill: hsl(var(--ink)); }
+  /* Hovering a sticky lifts its arrows above the board and fades the others,
+     so an arrow that passes behind other stickies can still be followed. */
+  .wb svg g { transition: opacity .12s; }
+  .wb svg.has-hot { z-index: 2; }
+  .wb svg.has-hot g { opacity: .12; }
+  .wb svg.has-hot g.hot { opacity: 1; }
+  .wb svg g.hot .ln { stroke: hsl(var(--ring)); stroke-width: 2.2; }
+  .wb svg g.hot .hd { fill: hsl(var(--ring)); }
   .zone { border: 1.5px dashed hsl(var(--ink)); border-radius: 12px; padding: 8px 12px 14px; min-width: 0; display: grid; gap: 8px; align-content: start; }
   /* Zone width: sN spans N board columns (2n+1 columns hold n stickies side by side), full takes the whole row. */
   .zone.s3 { grid-column: span 3; } .zone.s5 { grid-column: span 5; } .zone.s7 { grid-column: span 7; }
@@ -171,6 +184,10 @@
   .zw { font: inherit; font-size: 11.5px; font-weight: 400; border: 1px solid hsl(var(--input)); border-radius: 6px; background: hsl(var(--card)); color: hsl(var(--card-foreground)); padding: 1px 2px; opacity: 0; }
   .zone:hover .zw, .zw:focus-visible { opacity: 1; }
   .zl { display: flex; align-items: center; gap: 4px; font-size: 14px; font-weight: 700; color: hsl(var(--muted-foreground)); }
+  /* Zone name: click to rename in place. */
+  .zn { font: inherit; font-weight: 700; text-align: left; border: 0; background: none; color: inherit; padding: 0; cursor: text; overflow-wrap: anywhere; }
+  .zn:hover { text-decoration: underline dashed; }
+  .zn-in { font: inherit; font-weight: 700; width: 14em; max-width: 100%; min-width: 0; border: 0; border-bottom: 1px dashed hsl(var(--ink)); background: none; color: hsl(var(--foreground)); padding: 0; }
   .zl .btn { opacity: 0; }
   .zone:hover .zl .btn, .zl .btn:focus-visible { opacity: 1; }
   .stickies { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr)); gap: 18px 32px; }
@@ -181,8 +198,6 @@
   }
   .z0 { background: var(--z0); } .z1 { background: var(--z1); } .z2 { background: var(--z2); }
   .z3 { background: var(--z3); } .z4 { background: var(--z4); } .z5 { background: var(--z5); } .znote { background: var(--znote); }
-  .sticky.on { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
-  .st-top { display: flex; align-items: flex-start; gap: 4px; }
   .sn { flex: 1; min-width: 0; font: inherit; font-size: 17px; font-weight: 600; line-height: 1.25; text-align: left; border: 0; background: none; color: inherit; padding: 0; cursor: pointer; overflow-wrap: anywhere; }
   .sn:hover { text-decoration: underline; }
   .sn small { display: block; font-size: 13px; font-weight: 400; opacity: .75; }
@@ -192,6 +207,10 @@
   .links { display: flex; flex-wrap: wrap; gap: 4px 12px; }
   .links a { font-size: 12.5px; font-weight: 600; color: inherit; overflow-wrap: anywhere; }
   .snote { font: inherit; font-size: 13px; width: 100%; min-width: 0; border: 0; border-bottom: 1px dashed hsl(var(--ink)); background: none; color: inherit; padding: 1px 0; }
+  /* An empty next step stays out of sight until the sticky is hovered or the field is focused; done stickies drop it. */
+  .snote:placeholder-shown { opacity: 0; }
+  .sticky:hover .snote, .snote:focus { opacity: 1; }
+  .sticky.is-done .snote:placeholder-shown { display: none; }
   .sh { font: inherit; font-size: 12.5px; justify-self: start; max-width: 100%; border: 1px solid hsl(var(--ink)); border-radius: 99px; background: hsl(var(--card)); color: hsl(var(--card-foreground)); padding: 1px 6px; }
   /* Status colours: each status sets a hue + saturation; the pill gets a tinted fill, a matching border and readable text. */
   .sh {
@@ -213,7 +232,9 @@
   .sticky.drop-after { box-shadow: 5px 0 0 -1px hsl(var(--ring)), 2px 4px 8px -2px hsl(0 0% 0% / .2); }
   .zone.drop { border-color: hsl(var(--ring)); border-style: solid; }
   .note { min-height: 96px; font-size: 14px; }
-  .note span { overflow-wrap: anywhere; white-space: pre-wrap; }
+  /* Note text: click to edit in place. */
+  .note-text { font: inherit; text-align: left; border: 0; background: none; color: inherit; padding: 0; cursor: text; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .note-in { font: inherit; width: 100%; min-width: 0; border: 0; border-bottom: 1px dashed hsl(var(--ink)); background: none; color: inherit; padding: 0; resize: vertical; }
   .note .st-edit { justify-self: start; font-size: 11.5px; }
   .add { display: flex; gap: 6px; position: relative; z-index: 1; }
   #dlg { width: min(580px, 92vw); }
@@ -247,16 +268,21 @@
   <span class="spacer"></span>
   <button class="btn btn--primary" id="btn-add" title="Add an initiative sticky">+ Initiative</button>
   <button class="btn" id="btn-zone" title="Add a zone to group initiatives">+ Zone</button>
-  <button class="btn" id="btn-theme" title="Theme for this page only: light, dark, or match the dashboard"></button>
-  <button class="btn" id="btn-export" title="Download the whiteboard as JSON">Export</button>
-  <button class="btn" id="btn-import" title="Replace this page's data from a JSON export">Import</button>
+  <details class="menu" id="menu">
+    <summary class="btn" title="Theme, export and import" aria-label="More actions">⋯</summary>
+    <div class="menu-items">
+      <button class="btn" id="btn-theme" title="Theme for this page only: light, dark, or match the dashboard"></button>
+      <button class="btn" id="btn-export" title="Download the whiteboard as JSON">Export</button>
+      <button class="btn" id="btn-import" title="Replace this page's data from a JSON export">Import</button>
+    </div>
+  </details>
   <input type="file" id="file-import" accept="application/json,.json" hidden />
-  <a class="btn" href="index.html">Dashboard</a>
 </header>
 
 <main>
   <section aria-label="Initiative whiteboard">
-    <div class="sechead"><span class="kicker">Initiatives</span><span class="hint">Click a sticky's name to edit it. Drag a sticky to reorder it or move it to another zone. Arrows show what feeds what.</span></div>
+    <!-- Shown only while the board has no initiatives. -->
+    <div class="hint" id="hint">Add a sticky with + Initiative. Click its name to edit it, drag it to reorder or move it to another zone. Arrows show what feeds what; hover a sticky to trace its arrows.</div>
     <div class="wb" id="wb"></div>
   </section>
 </main>
@@ -304,7 +330,7 @@
   //  tarmac:state is never written from here.
   // ════════════════════════════════════════════════════════════════════
   const KEY = "tarmac:initiatives";
-  const VERSION = 3; // v2: starts empty, v1 placeholder stickies are dropped. v3: horizon became status
+  const VERSION = 3; // v3: horizon became status
   const JIRA = "https://insightsoftware.atlassian.net/browse/";
   const STATUSES = [["proposed", "Proposed"], ["planned", "Planned"], ["progress", "In progress"], ["hold", "On hold"], ["done", "Done"]];
   // Zone width: "auto" follows how many stickies the zone holds, "1".."4" pins it
@@ -346,18 +372,14 @@
   function seed() {
     return { version: VERSION, zones: [{ id: "general", name: "General" }], initiatives: [], deps: [], notes: [], theme: "light" };
   }
-  // v1 shipped with placeholder stickies and zones under these ids.
-  const V1_SEED_INITIATIVES = new Set(["api", "mcp", "agent", "abs", "ds", "ui", "ux", "dash", "adapt", "repiw", "email", "nfr"]);
-  const V1_SEED_ZONES = new Set(["ai", "lx", "pf", "eh"]);
   const looksLikeState = (o) => !!o && typeof o === "object" && Array.isArray(o.zones) && Array.isArray(o.initiatives);
   // Old or partial JSON still loads: bad rows are dropped, missing fields get defaults.
   function normalize(raw) {
     const o = looksLikeState(raw) ? raw : seed();
-    const v1 = !(Number(o.version) >= 2);
     let zones = o.zones.filter(z => z && z.id && str(z.name, 40)).map(z => ({ id: String(z.id), name: str(z.name, 40), width: ZONE_WIDTHS.some(w => w[0] === z.width) ? z.width : "auto" }));
     if (!zones.length) zones = [{ id: "general", name: "General" }];
     const zoneIds = new Set(zones.map(z => z.id));
-    const initiatives = o.initiatives.filter(i => i && i.id && str(i.name, 60) && !(v1 && V1_SEED_INITIATIVES.has(String(i.id)))).map(i => ({
+    const initiatives = o.initiatives.filter(i => i && i.id && str(i.name, 60)).map(i => ({
       id: String(i.id),
       zone: zoneIds.has(i.zone) ? i.zone : zones[0].id,
       name: str(i.name, 60),
@@ -369,11 +391,6 @@
       links: normalizeLinks(i.links),
     }));
     const ids = new Set(initiatives.map(i => i.id));
-    // Placeholder zones go too, unless something of the user's now lives in them.
-    if (v1) {
-      const kept = zones.filter(z => !V1_SEED_ZONES.has(z.id) || initiatives.some(i => i.zone === z.id));
-      zones = kept.length ? kept : [{ id: "general", name: "General" }];
-    }
     const deps = (Array.isArray(o.deps) ? o.deps : []).filter(d => Array.isArray(d) && ids.has(d[0]) && ids.has(d[1]) && d[0] !== d[1]).map(d => [d[0], d[1]]);
     const notes = (Array.isArray(o.notes) ? o.notes : []).filter(n => n && n.id && str(n.text, 200)).map(n => ({ id: String(n.id), text: str(n.text, 200) }));
     const theme = THEMES.some(t => t[0] === o.theme) ? o.theme : "light";
@@ -432,16 +449,16 @@
     </div>`;
   }
   let boardDirty = false;
-  function renderBoard(force) {
+  function render(force) {
     const wb = $("#wb"), a = document.activeElement;
-    // Focus-safe: never rebuild the board under an input the user is typing in.
-    if (!force && a && a.tagName === "INPUT" && wb.contains(a)) { boardDirty = true; return; }
+    // Focus-safe: never rebuild the board under a field the user is typing in.
+    if (!force && a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA") && wb.contains(a)) { boardDirty = true; return; }
     boardDirty = false;
+    $("#hint").hidden = state.initiatives.length > 0;
     wb.innerHTML = `<svg id="arrows" aria-hidden="true"></svg>` + state.zones.map(z => {
       const list = state.initiatives.filter(i => i.zone === z.id);
       return `<div class="zone ${zoneSpanClass(z, list.length)}" data-z="${escapeHtml(z.id)}">
-        <div class="zl"><span>${escapeHtml(z.name)}</span>
-          <button type="button" class="btn btn--sm btn--ghost" data-zone-edit="${escapeHtml(z.id)}" title="Rename zone">✎</button>
+        <div class="zl"><button type="button" class="zn" data-zone-edit="${escapeHtml(z.id)}" title="Rename zone">${escapeHtml(z.name)}</button>
           <button type="button" class="btn btn--sm btn--ghost" data-zone-rm="${escapeHtml(z.id)}" title="Remove zone">✕</button>
           <select class="zw" data-zone-w="${escapeHtml(z.id)}" aria-label="Width of ${escapeHtml(z.name)}" title="Zone width">${ZONE_WIDTHS.map(([v, n]) => `<option value="${v}"${v === (z.width || "auto") ? " selected" : ""}>${n}</option>`).join("")}</select>
         </div>
@@ -449,7 +466,7 @@
       </div>`;
     }).join("") + `<div class="zone s9">
       <div class="zl"><span>Notes</span></div>
-      ${state.notes.length ? `<div class="stickies">${state.notes.map(n => `<div class="sticky note znote"><span>${escapeHtml(n.text)}</span><button type="button" class="st-edit" data-note-rm="${escapeHtml(n.id)}">Remove</button></div>`).join("")}</div>`
+      ${state.notes.length ? `<div class="stickies">${state.notes.map(n => `<div class="sticky note znote"><button type="button" class="note-text" data-note-edit="${escapeHtml(n.id)}" title="Edit note">${escapeHtml(n.text)}</button><button type="button" class="st-edit" data-note-rm="${escapeHtml(n.id)}">Remove</button></div>`).join("")}</div>`
         : `<div class="hint">Risks, decisions and open questions go here.</div>`}
       <form class="add" id="note-form"><input type="text" id="note-new" maxlength="200" placeholder="Add a note" aria-label="New note" /><button class="btn btn--sm" type="submit">Add</button></form>
     </div>`;
@@ -466,17 +483,67 @@
     };
     svg.innerHTML = state.deps.map(([a, b]) => {
       const A = box(a), B = box(b); if (!A || !B) return "";
-      const leftToRight = B.l >= A.r - 2, rightToLeft = A.l >= B.r - 2;
-      if (leftToRight || rightToLeft) {
-        const x1 = leftToRight ? A.r + 3 : A.l - 3, x2 = leftToRight ? B.l - 4 : B.r + 4, d = leftToRight ? 1 : -1, mx = (x1 + x2) / 2;
-        return `<path class="ln" d="M${x1} ${A.cy}C${mx} ${A.cy} ${mx} ${B.cy} ${x2 - 5 * d} ${B.cy}"/><path class="hd" d="M${x2} ${B.cy}l${-8 * d} -4.5v9z"/>`;
-      }
-      const down = B.t >= A.b - 2, y1 = down ? A.b + 3 : A.t - 3, y2 = down ? B.t - 4 : B.b + 4, d = down ? 1 : -1, my = (y1 + y2) / 2;
-      return `<path class="ln" d="M${A.cx} ${y1}C${A.cx} ${my} ${B.cx} ${my} ${B.cx} ${y2 - 5 * d}"/><path class="hd" d="M${B.cx} ${y2}l-4.5 ${-8 * d}h9z"/>`;
+      return `<g data-a="${escapeHtml(a)}" data-b="${escapeHtml(b)}">${arrowPath(A, B)}</g>`;
     }).join("");
+    highlightArrows(hotId);
+  }
+  // One arrow from box A to box B: sideways when they sit side by side, otherwise up or down.
+  function arrowPath(A, B) {
+    const leftToRight = B.l >= A.r - 2, rightToLeft = A.l >= B.r - 2;
+    if (leftToRight || rightToLeft) {
+      const x1 = leftToRight ? A.r + 3 : A.l - 3, x2 = leftToRight ? B.l - 4 : B.r + 4, d = leftToRight ? 1 : -1, mx = (x1 + x2) / 2;
+      return `<path class="ln" d="M${x1} ${A.cy}C${mx} ${A.cy} ${mx} ${B.cy} ${x2 - 5 * d} ${B.cy}"/><path class="hd" d="M${x2} ${B.cy}l${-8 * d} -4.5v9z"/>`;
+    }
+    const down = B.t >= A.b - 2, y1 = down ? A.b + 3 : A.t - 3, y2 = down ? B.t - 4 : B.b + 4, d = down ? 1 : -1, my = (y1 + y2) / 2;
+    return `<path class="ln" d="M${A.cx} ${y1}C${A.cx} ${my} ${B.cx} ${my} ${B.cx} ${y2 - 5 * d}"/><path class="hd" d="M${B.cx} ${y2}l-4.5 ${-8 * d}h9z"/>`;
+  }
+  // Marks the arrows touching one sticky (null clears the highlight).
+  let hotId = null;
+  function highlightArrows(id) {
+    hotId = id;
+    const svg = $("#arrows"); if (!svg) return;
+    let any = false;
+    svg.querySelectorAll("g").forEach(g => {
+      const hot = !!id && (g.dataset.a === id || g.dataset.b === id);
+      g.classList.toggle("hot", hot);
+      any = any || hot;
+    });
+    svg.classList.toggle("has-hot", any);
   }
 
-  function render(forceBoard) { renderBoard(forceBoard); }
+  // Swaps an element for a text field; Enter or leaving the field saves, Escape cancels.
+  function inlineEdit(el, { value, max, multiline, cls }, commit) {
+    const f = document.createElement(multiline ? "textarea" : "input");
+    if (multiline) f.rows = 3; else f.type = "text";
+    f.className = cls; f.maxLength = max; f.value = value;
+    let cancelled = false;
+    f.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { cancelled = true; f.blur(); }
+      else if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); f.blur(); }
+    });
+    f.addEventListener("blur", () => {
+      const text = f.value.trim().slice(0, max);
+      if (!cancelled && text && text !== value) commit(text);
+      render(true);
+    });
+    el.replaceWith(f); f.focus(); f.select();
+  }
+  function renameZone(id) {
+    const z = state.zones.find(x => x.id === id), el = $("#wb").querySelector(`[data-zone-edit="${CSS.escape(id)}"]`);
+    if (!z || !el) return;
+    inlineEdit(el, { value: z.name, max: 40, cls: "zn-in" }, (text) => {
+      const x = state.zones.find(q => q.id === id);
+      if (x) { x.name = text; save(); }
+    });
+  }
+  function editNote(id) {
+    const n = state.notes.find(x => x.id === id), el = $("#wb").querySelector(`[data-note-edit="${CSS.escape(id)}"]`);
+    if (!n || !el) return;
+    inlineEdit(el, { value: n.text, max: 200, multiline: true, cls: "note-in" }, (text) => {
+      const x = state.notes.find(q => q.id === id);
+      if (x) { x.text = text; save(); }
+    });
+  }
 
   // ── initiative dialog ──────────────────────────────────────────────
   let editing = null; // id being edited, or null when adding
@@ -532,18 +599,20 @@
     applyTheme();
   });
   $("#btn-zone").addEventListener("click", () => {
-    const name = str(prompt("Name of the new zone"), 40); if (!name) return;
-    mutate(s => { s.zones.push({ id: uid(), name }); });
+    // The new zone appears straight away with its name ready to type over.
+    const id = uid();
+    state.zones.push({ id, name: "New zone", width: "auto" }); save();
+    render(true); renameZone(id);
   });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("#menu").open = false; });
   document.addEventListener("click", (e) => {
+    if (!e.target.closest("#menu")) $("#menu").open = false;
     const ed = e.target.closest("[data-edit]");
     if (ed) { openInitiative(ed.dataset.edit); return; }
     const ze = e.target.closest("[data-zone-edit]");
-    if (ze) {
-      const z = state.zones.find(x => x.id === ze.dataset.zoneEdit); if (!z) return;
-      const name = str(prompt("Rename zone", z.name), 40); if (!name) return;
-      mutate(() => { z.name = name; }); return;
-    }
+    if (ze) { renameZone(ze.dataset.zoneEdit); return; }
+    const ne = e.target.closest("[data-note-edit]");
+    if (ne) { editNote(ne.dataset.noteEdit); return; }
     const zr = e.target.closest("[data-zone-rm]");
     if (zr) { removeZone(zr.dataset.zoneRm); return; }
     const nr = e.target.closest("[data-note-rm]");
@@ -634,16 +703,23 @@
     render(true); $("#note-new").focus();
   });
   $("#wb").addEventListener("focusout", () => setTimeout(() => { if (boardDirty) render(); }, 0));
+  // Hovering a sticky traces its arrows.
+  $("#wb").addEventListener("mouseover", (e) => {
+    const s = e.target.closest("[data-s]"), id = s ? s.dataset.s : null;
+    if (id !== hotId) highlightArrows(id);
+  });
+  $("#wb").addEventListener("mouseleave", () => highlightArrows(null));
   if (window.ResizeObserver) new ResizeObserver(drawArrows).observe($("#wb"));
 
   // Export / import (this page's key only; a bad file never wipes state).
   $("#btn-export").addEventListener("click", () => {
+    $("#menu").open = false;
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob); a.download = `tarmac-initiatives-${todayKey()}.json`;
     a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   });
-  $("#btn-import").addEventListener("click", () => $("#file-import").click());
+  $("#btn-import").addEventListener("click", () => { $("#menu").open = false; $("#file-import").click(); });
   $("#file-import").addEventListener("change", (e) => {
     const f = e.target.files[0]; if (!f) return;
     f.text().then(t => {
