@@ -106,7 +106,7 @@
   /* ── Top bar ────────────────────────────────────────────────────────── */
   .topbar {
     position: sticky; top: 0; z-index: 5;
-    height: 56px; display: flex; align-items: center; gap: 14px; padding: 0 20px;
+    min-height: 56px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 20px;
     background: hsl(var(--card)); border-bottom: 1px solid hsl(var(--border));
   }
   .topbar .mark {
@@ -233,11 +233,23 @@
     font-weight: 600; border-color: hsl(var(--hs) 50%); color: hsl(var(--hs) var(--tl));
     background: linear-gradient(hsl(var(--hs) 50% / .18), hsl(var(--hs) 50% / .18)), hsl(var(--card));
   }
-  html.dark .sh { --tl: 80%; }
-  .sh.planned { --hs: 265 65%; }
-  .sh.progress { --hs: 210 85%; }
-  .sh.hold { --hs: 32 90%; }
-  .sh.done { --hs: 135 60%; }
+  html.dark .sh, html.dark .fc { --tl: 80%; }
+  .sh.planned, .fc.planned { --hs: 265 65%; }
+  .sh.progress, .fc.progress { --hs: 210 85%; }
+  .sh.hold, .fc.hold { --hs: 32 90%; }
+  .sh.done, .fc.done { --hs: 135 60%; }
+  .fc.fc-live { --hs: 120 80%; }
+  /* Filter chips in the top bar: one per status plus Live, each in its status colour when on. */
+  .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: 6px; }
+  .fc {
+    --hs: 240 5%; --tl: 30%;
+    display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px;
+    font: inherit; font-size: 12px; font-weight: 600; white-space: nowrap;
+    border: 1px solid hsl(var(--input)); border-radius: 99px; background: none; color: hsl(var(--muted-foreground)); cursor: pointer;
+  }
+  .fc b { font-weight: 400; opacity: .7; }
+  .fc:hover { background: hsl(var(--muted)); }
+  .fc.on { border-color: hsl(var(--hs) 50%); color: hsl(var(--hs) var(--tl)); background: hsl(var(--hs) 50% / .18); }
   .sh option { color: hsl(var(--card-foreground)); background: hsl(var(--card)); font-weight: 400; }
   .sticky.is-done { opacity: .62; }
   /* Drag and drop: stickies reorder within a zone and move between zones. */
@@ -280,6 +292,7 @@
   <a class="wordmark" href="index.html" title="Back to the dashboard">tarmac</a>
   <span class="sep"></span>
   <span class="crumb"><strong>Initiatives</strong> · whiteboard</span>
+  <div class="filters" id="filters" role="group" aria-label="Filter initiatives"></div>
   <span class="spacer"></span>
   <button class="btn btn--primary" id="btn-add" title="Add an initiative sticky">+ Initiative</button>
   <button class="btn" id="btn-zone" title="Add a zone to group initiatives">+ Zone</button>
@@ -465,6 +478,21 @@
       <select class="sh ${i.status}" data-status="${id}" aria-label="Status of ${escapeHtml(i.name)}">${statusOptions(i.status)}</select>
     </div>`;
   }
+  // Filter: status keys and "live"; empty shows everything. A view setting only, never saved.
+  const filters = new Set();
+  function isVisible(i) {
+    if (filters.has("live") && !i.live) return false;
+    const byStatus = STATUSES.some(s => filters.has(s[0]));
+    return !byStatus || filters.has(i.status);
+  }
+  function renderFilters() {
+    const count = (fn) => state.initiatives.filter(fn).length;
+    const chip = (key, label, cls, n) => `<button type="button" class="fc ${cls}${filters.has(key) ? " on" : ""}" data-filter="${key}" aria-pressed="${filters.has(key)}">${label}<b>${n}</b></button>`;
+    $("#filters").hidden = !state.initiatives.length;
+    $("#filters").innerHTML = `<button type="button" class="fc${filters.size ? "" : " on"}" data-filter="" aria-pressed="${!filters.size}">All<b>${state.initiatives.length}</b></button>`
+      + STATUSES.map(([v, n]) => chip(v, n, v, count(i => i.status === v))).join("")
+      + chip("live", "Live", "fc-live", count(i => i.live));
+  }
   let boardDirty = false;
   function render(force) {
     const wb = $("#wb"), a = document.activeElement;
@@ -472,14 +500,15 @@
     if (!force && a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA") && wb.contains(a)) { boardDirty = true; return; }
     boardDirty = false;
     $("#hint").hidden = state.initiatives.length > 0;
+    renderFilters();
     wb.innerHTML = `<svg id="arrows" aria-hidden="true"></svg>` + state.zones.map(z => {
-      const list = state.initiatives.filter(i => i.zone === z.id);
+      const list = state.initiatives.filter(i => i.zone === z.id && isVisible(i));
       return `<div class="zone ${zoneSpanClass(z, list.length)}" data-z="${escapeHtml(z.id)}">
         <div class="zl"><button type="button" class="zn" data-zone-edit="${escapeHtml(z.id)}" title="Rename zone">${escapeHtml(z.name)}</button>
           <button type="button" class="btn btn--sm btn--ghost" data-zone-rm="${escapeHtml(z.id)}" title="Remove zone">✕</button>
           <select class="zw" data-zone-w="${escapeHtml(z.id)}" aria-label="Width of ${escapeHtml(z.name)}" title="Zone width">${ZONE_WIDTHS.map(([v, n]) => `<option value="${v}"${v === (z.width || "auto") ? " selected" : ""}>${n}</option>`).join("")}</select>
         </div>
-        ${list.length ? `<div class="stickies">${list.map(stickyHtml).join("")}</div>` : `<div class="hint">No initiatives here yet. Use + Initiative to add one.</div>`}
+        ${list.length ? `<div class="stickies">${list.map(stickyHtml).join("")}</div>` : `<div class="hint">${filters.size ? "Nothing here matches the filter." : "No initiatives here yet. Use + Initiative to add one."}</div>`}
       </div>`;
     }).join("") + `<div class="zone s9">
       <div class="zl"><span>Notes</span></div>
@@ -597,6 +626,8 @@
       Object.assign(i, { name: name.slice(0, 60), note: $("#f-note").value.trim().slice(0, 80), sub: $("#f-sub").value.trim().slice(0, 40), epic, zone: $("#f-zone").value, status: $("#f-status").value,
         details: $("#f-details").value.trim().slice(0, 600), links: parseLinks($("#f-links").value) });
       s.deps = s.deps.filter(d => d[0] !== i.id).concat(feeds.map(f => [i.id, f]));
+      // A new sticky must not vanish behind the current filter.
+      if (!editing && !isVisible(i)) filters.clear();
     });
     $("#dlg").close();
   });
@@ -626,6 +657,12 @@
     if (!e.target.closest("#menu")) $("#menu").open = false;
     const ed = e.target.closest("[data-edit]");
     if (ed) { openInitiative(ed.dataset.edit); return; }
+    const fc = e.target.closest("[data-filter]");
+    if (fc) {
+      const key = fc.dataset.filter;
+      if (!key) filters.clear(); else if (!filters.delete(key)) filters.add(key);
+      render(); return;
+    }
     const lv = e.target.closest("[data-live]");
     if (lv) { mutate(s => { const i = s.initiatives.find(x => x.id === lv.dataset.live); if (i) i.live = !i.live; }); return; }
     const ze = e.target.closest("[data-zone-edit]");
