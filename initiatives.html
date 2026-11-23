@@ -199,7 +199,22 @@
   .z0 { background: var(--z0); } .z1 { background: var(--z1); } .z2 { background: var(--z2); }
   .z3 { background: var(--z3); } .z4 { background: var(--z4); } .z5 { background: var(--z5); } .znote { background: var(--znote); }
   .sn { flex: 1; min-width: 0; font: inherit; font-size: 17px; font-weight: 600; line-height: 1.25; text-align: left; border: 0; background: none; color: inherit; padding: 0; cursor: pointer; overflow-wrap: anywhere; }
+  .sn { padding-right: 50px; } /* room for the live chip */
   .sn:hover { text-decoration: underline; }
+  /* Live chip: marks the initiative being worked on right now. Faint until hovered, solid and pulsing when on. */
+  .live {
+    position: absolute; top: 10px; right: 10px; display: inline-flex; align-items: center; gap: 4px;
+    font: inherit; font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; line-height: 1;
+    padding: 3px 7px; border: 1px solid hsl(var(--ink)); border-radius: 99px; background: none; color: inherit; cursor: pointer; opacity: 0;
+  }
+  .live::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .sticky:hover .live, .live:focus-visible { opacity: .55; }
+  .sticky .live:hover { opacity: 1; }
+  .sticky .live.on { opacity: 1; background: hsl(var(--primary)); border-color: hsl(var(--primary)); color: hsl(var(--primary-foreground)); }
+  .live.on::before { animation: live-pulse 1.6s ease-in-out infinite; }
+  @keyframes live-pulse { 50% { opacity: .25; } }
+  @media (prefers-reduced-motion: reduce) { .live.on::before { animation: none; } }
+  .sticky.is-live { outline: 2px solid hsl(var(--primary)); outline-offset: 2px; }
   .sn small { display: block; font-size: 13px; font-weight: 400; opacity: .75; }
   .st-edit { flex: none; font: inherit; font-size: 12px; line-height: 1; border: 0; background: none; color: inherit; opacity: .55; cursor: pointer; padding: 2px; border-radius: 4px; }
   .st-edit:hover { opacity: 1; }
@@ -330,7 +345,7 @@
   //  tarmac:state is never written from here.
   // ════════════════════════════════════════════════════════════════════
   const KEY = "tarmac:initiatives";
-  const VERSION = 3; // v3: horizon became status
+  const VERSION = 4; // v3: horizon became status. v4: live flag on initiatives
   const JIRA = "https://insightsoftware.atlassian.net/browse/";
   const STATUSES = [["proposed", "Proposed"], ["planned", "Planned"], ["progress", "In progress"], ["hold", "On hold"], ["done", "Done"]];
   // Zone width: "auto" follows how many stickies the zone holds, "1".."4" pins it
@@ -385,6 +400,7 @@
       name: str(i.name, 60),
       sub: str(i.sub, 40),
       status: statusOf(i),
+      live: i.live === true,
       note: str(i.note, 80),
       details: str(i.details, 600),
       epic: /^[A-Z][A-Z0-9]+-\d+$/.test(str(i.epic, 20)) ? str(i.epic, 20) : "",
@@ -440,7 +456,8 @@
     const id = escapeHtml(i.id);
     const epic = i.epic ? `<a href="${JIRA}${escapeHtml(i.epic)}" target="_blank" rel="noopener">${escapeHtml(i.epic)} ↗</a>` : "";
     const links = i.links.map(l => `<a href="${escapeHtml(safeUrl(l.url))}" target="_blank" rel="noopener">${escapeHtml(l.label)} ↗</a>`).join("");
-    return `<div class="sticky ${zoneClass(i.zone)}${i.status === "done" ? " is-done" : ""}" data-s="${id}" draggable="true">
+    return `<div class="sticky ${zoneClass(i.zone)}${i.status === "done" ? " is-done" : ""}${i.live ? " is-live" : ""}" data-s="${id}" draggable="true">
+      <button type="button" class="live${i.live ? " on" : ""}" data-live="${id}" aria-pressed="${!!i.live}" title="${i.live ? "Live: being worked on now. Click to clear" : "Mark as live (being worked on now)"}">Live</button>
       <button type="button" class="sn" data-edit="${id}" title="Edit">${escapeHtml(i.name)}${i.sub ? `<small>${escapeHtml(i.sub)}</small>` : ""}</button>
       ${i.details ? `<div class="sd">${escapeHtml(i.details)}</div>` : ""}
       ${epic || links ? `<div class="links">${epic}${links}</div>` : ""}
@@ -609,6 +626,8 @@
     if (!e.target.closest("#menu")) $("#menu").open = false;
     const ed = e.target.closest("[data-edit]");
     if (ed) { openInitiative(ed.dataset.edit); return; }
+    const lv = e.target.closest("[data-live]");
+    if (lv) { mutate(s => { const i = s.initiatives.find(x => x.id === lv.dataset.live); if (i) i.live = !i.live; }); return; }
     const ze = e.target.closest("[data-zone-edit]");
     if (ze) { renameZone(ze.dataset.zoneEdit); return; }
     const ne = e.target.closest("[data-note-edit]");
