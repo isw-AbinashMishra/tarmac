@@ -1,2 +1,3 @@
 .reference/
 *.xlsx
+.env
