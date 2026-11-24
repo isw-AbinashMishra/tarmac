@@ -1,6 +1,6 @@
-// Local server for deployments.html: serves the page and proxies two read-only
-// Jenkins JSON calls. Credentials come from env vars or a git-ignored .env file.
-// Run: node deployments-server.js   then open http://127.0.0.1:8765/
+// Local server: serves the tarmac dashboard and deployments page (static files from this
+// folder, safe extensions only) and proxies two read-only Jenkins JSON calls. Credentials come from env vars or a git-ignored .env file.
+// Run: tarmac.cmd (or node deployments-server.js), then open http://127.0.0.1:8765/
 "use strict";
 const http = require("http");
 const fs = require("fs");
@@ -62,13 +62,31 @@ async function proxy(res, upstreamPath, shape) {
   }
 }
 
+const TYPES = {
+  ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8", ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon",
+};
+
+// Static files from this folder only: safe extensions, no dotfiles, no traversal.
+function serveStatic(res, url) {
+  let rel;
+  try { rel = decodeURIComponent(url); } catch (e) { return send(res, 400, { error: "bad request" }); }
+  if (rel === "/") rel = "/index.html";
+  const file = path.resolve(__dirname, "." + rel);
+  const inside = path.relative(__dirname, file);
+  const type = TYPES[path.extname(file).toLowerCase()];
+  if (rel.includes("\0") || !inside || inside.startsWith("..") || path.isAbsolute(inside)
+      || inside.split(path.sep).some(p => p.startsWith(".")) || !type) {
+    return send(res, 403, { error: "forbidden" });
+  }
+  fs.readFile(file, (err, buf) => err ? send(res, 404, { error: "not found" }) : send(res, 200, buf, type));
+}
+
 const server = http.createServer((req, res) => {
   if (req.method !== "GET") return send(res, 405, { error: "GET only" });
   const url = req.url.split("?")[0];
-  if (url === "/" || url === "/deployments.html") {
-    return fs.readFile(path.join(__dirname, "deployments.html"), (err, buf) =>
-      err ? send(res, 500, { error: "deployments.html missing" }) : send(res, 200, buf, "text/html; charset=utf-8"));
-  }
+  if (!url.startsWith("/api/")) return serveStatic(res, url);
   if (url === "/api/builds") return proxy(res, BUILDS_PATH, d => ({ job: JOB, base: process.env.JENKINS_URL.replace(/\/+$/, ""), builds: d.builds || [] }));
   if (url === "/api/queue") {
     return proxy(res, QUEUE_PATH, d => ({ items: (d.items || []).filter(i => i.task && i.task.name === JOB) }));

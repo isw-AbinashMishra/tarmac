@@ -714,7 +714,7 @@
         <a class="btn" id="btn-tasks" href="tasks.html" title="Open task board">Tasks</a>
         <a class="btn" id="btn-releases" href="releases.html" title="REM release calendar, sprints, dev days">Releases</a>
         <a class="btn" id="btn-initiatives" href="initiatives.html" title="Whiteboard of initiatives">Initiatives</a>
-        <a class="btn" id="btn-deployments" href="http://127.0.0.1:8765/" target="_blank" rel="noopener" title="PR deployments (run: node deployments-server.js)">Deploys</a>
+        <a class="btn" id="btn-deployments" href="http://127.0.0.1:8765/deployments.html" target="_blank" rel="noopener" title="PR deployments (start tarmac.cmd)">Deploys</a>
         <button class="btn btn--icon" id="btn-theme" title="Toggle theme" aria-label="Toggle theme">🌓</button>
         <button class="btn" id="btn-arrange" title="Drag cards to reorder" aria-pressed="false">Arrange</button>
         <button class="btn" id="btn-export" title="Download a JSON backup">Export</button>
@@ -3108,6 +3108,9 @@
     applyGridColumns();
     renderGrid();
     wireCardDrag();   // delegated on #grid; guarded by ui.arranging
+
+    // Served by tarmac.cmd over http: link to the deployments page relatively.
+    if (location.protocol === "http:") $("#btn-deployments").setAttribute("href", "deployments.html");
 
     // One 1s loop drives per-second applets (clock, timer) and midnight rollover.
     let activeDay = todayKey();
