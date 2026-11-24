@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>deployments · tarmac</title>
+<style>
+  :root {
+    --background: 240 5% 97%; --foreground: 0 0% 4%; --card: 0 0% 100%; --muted: 240 4% 95%;
+    --muted-foreground: 240 3% 38%; --border: 240 2% 89%; --input: 240 2% 82%;
+    --primary: 120 100% 34%; --accent: 120 45% 94%; --ring: 174 100% 31%;
+    --ok: 120 100% 30%; --warn: 32 95% 44%; --danger: 2 68% 48%; --info: 210 70% 45%;
+    --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --background: 0 0% 4%; --foreground: 0 0% 96%; --card: 0 0% 8%; --muted: 0 0% 14%;
+      --muted-foreground: 240 2% 66%; --border: 0 0% 18%; --input: 0 0% 24%;
+      --accent: 174 60% 13%; --ring: 174 100% 40%;
+      --ok: 120 70% 50%; --warn: 36 90% 62%; --danger: 4 75% 70%; --info: 210 80% 70%;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: hsl(var(--background)); color: hsl(var(--foreground));
+    font: 14px/1.5 "Outfit", "Aptos", ui-sans-serif, system-ui, "Segoe UI", Helvetica, Arial, sans-serif; }
+  a { color: inherit; }
+  :focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+  .topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 20px; min-height: 56px;
+    background: hsl(var(--card)); border-bottom: 1px solid hsl(var(--border)); }
+  .mark { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; flex: none;
+    background: hsl(var(--primary)); color: #fff; font-weight: 800; font-size: 13px; }
+  .wordmark { font-size: 15px; font-weight: 800; letter-spacing: -0.03em; text-decoration: none; }
+  .crumb { font-size: 13px; color: hsl(var(--muted-foreground)); }
+  .crumb strong { color: hsl(var(--foreground)); font-weight: 600; }
+  .spacer { flex: 1; }
+  .btn, input { font: inherit; font-size: 12.5px; height: 32px; border: 1px solid hsl(var(--input)); border-radius: 8px;
+    background: hsl(var(--card)); color: inherit; padding: 0 12px; }
+  .btn { font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; text-decoration: none; }
+  .btn:hover { background: hsl(var(--muted)); }
+  input { width: 140px; }
+  main { padding: 18px 20px 48px; display: grid; gap: 14px; max-width: 1100px; }
+  .note { font-size: 12.5px; color: hsl(var(--muted-foreground)); }
+  .banner { border: 1px solid hsl(var(--warn)); border-radius: 10px; padding: 12px 14px; background: hsl(var(--card)); }
+  .banner code { font-family: var(--mono); }
+  .banner.err { border-color: hsl(var(--danger)); }
+  .card { border: 1px solid hsl(var(--border)); border-radius: 12px; background: hsl(var(--card)); padding: 12px 14px; }
+  .latest { border-color: hsl(var(--ring)); background: hsl(var(--accent)); display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
+  .latest h2 { margin: 0; font-size: 15px; font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid hsl(var(--border)); white-space: nowrap; }
+  th { font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: hsl(var(--muted-foreground)); font-weight: 600; }
+  tr.top td { background: hsl(var(--accent)); }
+  .mono { font-family: var(--mono); font-size: 12.5px; }
+  .st { font-weight: 600; }
+  .st.success { color: hsl(var(--ok)); } .st.failed { color: hsl(var(--danger)); }
+  .st.running { color: hsl(var(--info)); } .st.queued, .st.aborted, .st.unstable { color: hsl(var(--warn)); }
+  .bar { display: inline-block; width: 70px; height: 6px; border-radius: 3px; background: hsl(var(--muted)); vertical-align: middle; margin-left: 6px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: hsl(var(--info)); }
+  .scroll { overflow-x: auto; }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <span class="mark">t</span>
+  <a class="wordmark" href="/" title="Dashboard home">tarmac</a>
+  <span class="crumb"><strong>PR deployments</strong> · <span id="job"></span></span>
+  <span class="spacer"></span>
+  <label class="crumb" for="pr">PR #</label>
+  <input id="pr" inputmode="numeric" placeholder="all" autocomplete="off" />
+  <button class="btn" id="refresh" type="button">Refresh</button>
+</header>
+<main>
+  <div id="banner" class="banner" hidden></div>
+  <div id="latest" class="card latest" hidden></div>
+  <div id="queue" class="note"></div>
+  <div class="card scroll">
+    <table>
+      <thead><tr><th>Build</th><th>PR</th><th>Commit</th><th>Status</th><th>Started</th><th>Duration</th><th></th></tr></thead>
+      <tbody id="rows"><tr><td colspan="7" class="note">Loading...</td></tr></tbody>
+    </table>
+  </div>
+  <div class="note" id="foot"></div>
+</main>
+<script>
+(() => {
+  const AVG_MS = 12 * 60 * 1000, REFRESH_MS = 30000, LS_KEY = "tarmac:deploy-pr";
+  const $ = s => document.querySelector(s);
+  const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ESC[c]);
+  let builds = [], queued = [], base = "", jobName = "", timer = null, lastOk = null;
+
+  const store = {
+    get() { try { return localStorage.getItem(LS_KEY) || ""; } catch (e) { return ""; } },
+    set(v) { try { localStorage.setItem(LS_KEY, v); } catch (e) { /* storage blocked */ } },
+  };
+
+  const param = (item, name) => {
+    for (const a of (item && item.actions) || []) {
+      for (const p of (a && a.parameters) || []) if (p.name === name) return String(p.value == null ? "" : p.value);
+    }
+    return "";
+  };
+  const fmtDur = ms => {
+    const s = Math.max(0, Math.round(ms / 1000));
+    return s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
+  };
+  const fmtTime = ts => new Date(ts).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  // Only link to builds under the configured Jenkins base URL.
+  const buildLink = b => (base && b.url && b.url.startsWith(base + "/")) ? b.url
+    : (base ? `${base}/job/${encodeURIComponent(jobName)}/${b.number}/` : "");
+
+  function status(b) {
+    if (b.building) {
+      const el = Date.now() - b.timestamp;
+      return { cls: "running", text: `Running ${fmtDur(el)}`, pct: Math.min(99, Math.round(el / AVG_MS * 100)) };
+    }
+    const map = { SUCCESS: ["success", "Success"], FAILURE: ["failed", "Failed"], ABORTED: ["aborted", "Aborted"], UNSTABLE: ["unstable", "Unstable"] };
+    const m = map[b.result];
+    return m ? { cls: m[0], text: m[1] } : { cls: "queued", text: b.result ? esc(b.result) : "Unknown" };
+  }
+
+  function render() {
+    const f = $("#pr").value.trim();
+    const shown = builds.filter(b => !f || param(b, "prid") === f);
+    const q = queued.filter(i => !f || param(i, "prid") === f);
+    $("#queue").textContent = queued.length
+      ? `Queue: ${queued.length} waiting` + (f ? ` (${q.length} for PR ${f})` : "") + " - " +
+        queued.map(i => `PR ${param(i, "prid") || "?"}${i.inQueueSince ? " (" + fmtDur(Date.now() - i.inQueueSince) + ")" : ""}`).join(", ")
+      : "Queue: empty";
+
+    const latest = $("#latest");
+    if (f && shown.length) {
+      const b = shown[0], s = status(b);
+      latest.hidden = false;
+      latest.innerHTML = `<h2>pmpr_${esc(f)}</h2><span class="st ${s.cls}">${s.text}</span>` +
+        `<span class="mono">#${esc(b.number)} · ${esc(param(b, "sourcehash").slice(0, 8) || "-")}</span>` +
+        `<span class="note">started ${esc(fmtTime(b.timestamp))}${b.building ? "" : " · took " + esc(fmtDur(b.duration))}</span>`;
+    } else if (f) {
+      latest.hidden = false;
+      latest.innerHTML = `<h2>pmpr_${esc(f)}</h2><span class="note">${q.length ? "Queued, not started yet." : "No build in the latest 25."}</span>`;
+    } else latest.hidden = true;
+
+    $("#rows").innerHTML = shown.length ? shown.map((b, i) => {
+      const s = status(b), link = buildLink(b);
+      return `<tr class="${f && i === 0 ? "top" : ""}"><td class="mono">#${esc(b.number)}</td><td>${esc(param(b, "prid") || "-")}</td>` +
+        `<td class="mono">${esc(param(b, "sourcehash").slice(0, 8) || "-")}</td>` +
+        `<td class="st ${s.cls}">${s.text}${s.pct != null ? `<span class="bar"><i style="width:${s.pct}%"></i></span> ${s.pct}%` : ""}</td>` +
+        `<td>${esc(fmtTime(b.timestamp))}</td><td>${b.building ? "-" : esc(fmtDur(b.duration))}</td>` +
+        `<td>${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">Jenkins</a>` : ""}</td></tr>`;
+    }).join("") : `<tr><td colspan="7" class="note">No builds${f ? " for PR " + esc(f) : ""}.</td></tr>`;
+
+    const running = builds.some(b => b.building) || queued.length > 0;
+    $("#foot").textContent = (lastOk ? "Updated " + lastOk.toLocaleTimeString() : "") +
+      (running ? " · auto-refresh every 30 s" : " · nothing running, auto-refresh paused");
+    return running;
+  }
+
+  function banner(html, err) {
+    const el = $("#banner");
+    el.hidden = !html;
+    el.className = "banner" + (err ? " err" : "");
+    el.innerHTML = html || "";
+  }
+
+  const getJson = async url => (await fetch(url, { cache: "no-store" })).json();
+
+  async function load() {
+    clearTimeout(timer);
+    let running = false;
+    try {
+      const [b, q] = await Promise.all([getJson("/api/builds"), getJson("/api/queue")]);
+      const bad = !b.ok ? b : (!q.ok ? q : null);
+      if (bad && bad.missing) {
+        banner("Set these three values in <code>.env</code> next to the server (or as environment variables), then restart it: " +
+          bad.missing.map(k => `<code>${esc(k)}</code>`).join(", ") + ". See <code>.env.example</code>.");
+        $("#rows").innerHTML = `<tr><td colspan="7" class="note">No data until the values are set.</td></tr>`;
+      } else if (bad) {
+        banner(esc(bad.error || "Request failed"), true);
+      } else {
+        banner("");
+        builds = b.data.builds; queued = q.data.items; base = b.data.base; jobName = b.data.job;
+        $("#job").textContent = jobName; lastOk = new Date();
+        running = render();
+      }
+    } catch (e) {
+      banner("Cannot reach the local tarmac server. Is <code>node deployments-server.js</code> running?", true);
+    }
+    if (running) timer = setTimeout(load, REFRESH_MS);
+  }
+
+  $("#pr").value = store.get();
+  $("#pr").addEventListener("input", () => { store.set($("#pr").value.trim()); render(); });
+  $("#refresh").addEventListener("click", load);
+  // Keep elapsed time ticking between fetches.
+  setInterval(() => { if (builds.some(b => b.building)) render(); }, 1000);
+  load();
+})();
+</script>
+</body>
+</html>
