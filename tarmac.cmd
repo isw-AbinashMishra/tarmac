@@ -12,5 +12,5 @@ if not errorlevel 1 (
 )
 title tarmac server
 start "" "http://127.0.0.1:%PORT%/"
-node serverserver.js
+node server\server.js
 pause
