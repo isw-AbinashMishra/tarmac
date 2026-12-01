@@ -4,12 +4,15 @@ Guidance for Claude Code working in this repo.
 
 ## What this is
 
-**tarmac** — a personal developer dashboard. The entire app is ONE self-contained
+**tarmac** — a personal developer workstation. The dashboard is ONE self-contained
 file, `index.html` (inline CSS + JS, vanilla, no framework). It must run when opened
 directly via `file://` as a Chrome homepage / pinned tab. `README.md` is user docs;
-`tarmac-config.example.json` is an importable example backup. `tasks.html`,
-`releases.html` and `initiatives.html` are sibling pages with their own storage keys;
-`deployments.html` only works when served by the local server.
+`tarmac-config.example.json` is an importable example backup. Sibling pages, each one
+self-contained file with its own storage key(s): `work.html` (initiatives whiteboard +
+task views; `tarmac:initiatives` and `tarmac:tasks`) and `releases.html`
+(`tarmac:releases`). `tasks.html` and `initiatives.html` are redirect stubs to
+`work.html`. `inbox.html`, `deployments.html` and `server/history.html` only work when
+served by the local server. `tarmac.cmd` starts, stops and restarts that server.
 
 ## Golden rules (do not break these)
 
@@ -34,6 +37,41 @@ directly via `file://` as a Chrome homepage / pinned tab. `README.md` is user do
 - **Match the surrounding style:** small functions, clear names, comments at the existing
   density. No golf.
 
+## The shared look: tarmac ui + the shell
+
+The UI is a hand-written vanilla port of shadcn/ui (zinc base, new-york sizing). There is
+no shared file, so four blocks are **pasted identically into every page** (`index.html`,
+`work.html`, `releases.html`, `inbox.html`, `deployments.html`, `server/history.html`):
+
+| Block | Starts at (grep) | Holds |
+|---|---|---|
+| Theme boot | `tarmac theme boot` | `<script data-tm-boot>` in `<head>`: theme + accent onto `<html>` before first paint (no light flash on a dark page) |
+| Tokens + shell CSS | `tarmac ui — a vanilla port` | `:root` / `html.dark` tokens, accent presets (`html[data-accent]`), every `tm-*` class |
+| Shell markup | `tarmac shell: top bar` | `#tm-bar` (brand, tabs, `#tm-slot`, search, avatar), `#tm-menu`, `#tm-cmdk` |
+| Shell script | `function initShell` | `initShell()` + `tm*` helpers: tabs, avatar menu, Ctrl+K palette, theme |
+
+- **Change a shell block in all six pages together**, byte for byte apart from indentation:
+  edit it in `index.html` (the source of truth), then run `node tools/sync-shell.js`
+  (`--check` only reports drift). It is a copy helper, not a build step. The validation
+  recipe below matches a bare `<script>` tag, so it skips the boot script and checks the
+  page's main script. Page-specific things go through `initShell({ page, commands, menu, toast })` or into
+  `#tm-slot`, never into the block.
+- **Only `index.html` writes `tarmac:state`.** Theme, accent and the profile
+  (`state.profile`: name, role, avatar, accent) live there; every other page reads them
+  through the shell and calls `shell.refresh()` on a `storage` event for `tarmac:state`.
+  A page has no theme of its own.
+- **Tokens only.** Surfaces, text and borders use `hsl(var(--token))`; status colours are
+  `--ok` / `--warn` / `--danger`. Page-specific hues are page-level tokens with a light
+  and a dark value. Radii: cards and dialogs `calc(var(--radius) + 4px)`, buttons, inputs
+  and inner rows `calc(var(--radius) - 2px)`. No pill buttons. Chrome icons are inline
+  lucide-style SVGs (`ic(name)` in `index.html`, `tmIcon(name)` in the shell), not emoji.
+- **The Outfit `@font-face` is one 43 KB base64 line** near the top of each page: a ranged
+  `Read` across it fails, so read around it. It has no `local()` source on purpose (an
+  installed static Outfit would flatten every weight).
+- **Routes into the Work page** (used by the palette on every page): `work.html#whiteboard`,
+  `#board`, `#list`, `#tree`, `#waterflow`, `#task=<id>`, `#initiative=<id>`, `#new-task`,
+  `#new-task=<title>`, `#new-initiative`. `index.html#profile` opens the profile sheet.
+
 ## The optional local server (`server/`)
 
 `node server/server.js` (or `tarmac.cmd`) serves the same pages at
@@ -46,7 +84,7 @@ rules above still hold: the pages must keep working from `file://` with no serve
   (`DOC_KEYS`: `tarmac:state`, `tarmac:tasks`, `tarmac:releases`, `tarmac:initiatives`),
   and delivers outside changes as a normal `storage` event. So: pages keep using
   `localStorage`; never add `fetch()` calls or server checks to `index.html` /
-  `tasks.html` / `releases.html` / `initiatives.html`.
+  `work.html` / `releases.html`.
 - **One address only.** Pages are served under `tarmac.localhost` (`SITE_HOST`), because
   `localStorage` is per-origin. A page asked for as `127.0.0.1` or `localhost` gets the
   handoff page (`serveHandoff`), which posts that origin's documents to `/api/handoff`
@@ -56,9 +94,13 @@ rules above still hold: the pages must keep working from `file://` with no serve
 - **A new page with its own storage key** needs: the key in `DOC_KEYS`, the file in
   `PAGES`, a branch in `project()` and `importFile()`, and an entry in
   `server/history.html` and `migrate.html`.
-- **`deployments.html` is the exception** to "no fetch": it has no `file://` mode and
-  reads `/api/builds` and `/api/queue`, the read-only Jenkins proxy ("Jenkins" section,
-  credentials from `.env`). Keep that proxy to fixed upstream paths.
+- **`inbox.html`, `deployments.html` and `server/history.html` are the exceptions** to
+  "no fetch": they have no `file://` mode. Deploys reads `/api/builds` and `/api/queue`,
+  the read-only Jenkins proxy ("Jenkins" section); Inbox reads `/api/github/pulls` and
+  `/api/jira/issues` ("GitHub + Jira" section). Credentials come from `.env`. Keep these
+  proxies read-only and to fixed upstream requests: nothing a page sends may reach the
+  upstream call, and no token or upstream URL may be echoed back.
+- **`POST /api/shutdown`** is how `tarmac.cmd stop` ends the server cleanly.
 - **Each page must handle a `storage` event for its own key** (re-read + re-render) —
   that is how changes from Claude/MCP or another browser appear without a reload.
 - **Derived tables are rebuilt on every save** in `project()` (search index) and
@@ -77,15 +119,19 @@ rules above still hold: the pages must keep working from `file://` with no serve
 `index.html` is large but greppable. **Prefer `Grep` over reading the whole file.**
 Start from the `FILE MAP` comment at the top of the `<script>`, then jump with anchors:
 
+- **The shell** → `function initShell`; what Home feeds it → `function shellMenu`,
+  `function paletteCommands`.
+- **Hero / profile sheet** → `function renderHero`, `function mountProfile`,
+  `function syncSettings`, `normalizeProfile`; markup `id="profile-dlg"`.
 - **Edit an applet** → grep its id, e.g. `id: "deepwork"` (jumps to its
   `registerApplet({...})`). Ids: `clock calendar releases quota todo deepwork tally capacity workday
   standup blockers snippets decisions achievements inprogress bookmarks water walks quotes`.
-- **A CSS rule** → grep the class (e.g. `.timer`, `.bm-tile`, `.quota`, `.spark7`).
+- **A CSS rule** → grep the class (e.g. `.timer`, `.bm-tile`, `.quota`, `.spark7`, `.hero`, `.sheet`).
 - **Applet helpers** by name: `computeQuota`, `editQuota`, `moveTodo`, `wireTodoDrag`,
   `timerStart`, `openStandupCopy`, `editSnippet`, `addDecision`, `bookmarkTile`,
   `linkFields`.
 - **Core seams**: `const CONFIG`, `normalizeState`, `mutate`, `registerApplet`,
-  `renderGrid`, `day(`, `openDialog`, `btn-export`, `file-import`, `Boot + timers`.
+  `renderGrid`, `day(`, `openDialog`, `exportBackup`, `file-import`, `Boot + timers`.
 
 Line numbers drift with edits — anchor on these strings, not on line numbers.
 
@@ -110,7 +156,8 @@ persist) so `render()` can replace inner HTML freely without losing listeners.
 1. If it stores data: add a slice to `CONFIG` and handle it in `normalizeState()`. For
    day-scoped data, add a factory to `DAILY_DEFAULTS` and read it via `day("<id>")`.
 2. Call `registerApplet({...})` in the APPLET DEFINITIONS section.
-3. Add its id to `CONFIG.applets.order`, and to the applet table in `README.md`.
+3. Add its id to `CONFIG.applets.order`, and to the applet table in `README.md`. It then
+   shows up by itself in Profile & settings → Dashboard and in the palette's Cards group.
 
 ## Day-scoped state
 
@@ -128,8 +175,15 @@ node -e 'const fs=require("fs");const m=fs.readFileSync("index.html","utf8").mat
   && node --check "$TEMP/t.js" && echo OK
 ```
 
-For behavioral changes, also open `index.html` in a browser: confirm the affected card
-renders, and that **Export → Import** round-trips cleanly.
+The same check applies to every page you touch (`work.html`, `releases.html`, `inbox.html`,
+`deployments.html`, `server/history.html`): swap the file name.
+
+For behavioral changes, also open the page in a browser: confirm the affected card
+renders in light and dark, and that **Export → Import** round-trips cleanly. A headless
+render works without touching the real browser profile:
+`msedge --headless=new --user-data-dir=<temp dir> --window-size=1600,1000 --screenshot=<out.png> file:///D:/source/tarmac/index.html`
+(a fresh profile has empty storage; seed `localStorage` in a scratch copy of the page,
+never in the repo).
 
 ## Conventions
 
