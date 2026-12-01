@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>history · tarmac</title>
+<!--
+  tarmac — history & search. Served only by the local server (server/server.js);
+  everything here reads the SQLite side: full-text search, the never-pruned
+  daily archive, saved versions, and backups. Theme follows tarmac:state.
+  All dynamic text goes through escapeHtml().
+-->
+<style>
+  :root {
+    --bg: 240 5% 97%; --fg: 0 0% 9%; --card: 0 0% 100%; --muted: 240 4% 95%;
+    --muted-fg: 240 3% 38%; --border: 240 2% 89%; --primary: 120 100% 30%; --mark: 48 96% 80%;
+  }
+  html.dark {
+    --bg: 0 0% 5%; --fg: 0 0% 96%; --card: 0 0% 8%; --muted: 0 0% 14%;
+    --muted-fg: 240 2% 66%; --border: 0 0% 18%; --primary: 120 70% 45%; --mark: 48 70% 30%;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+         background: hsl(var(--bg)); color: hsl(var(--fg)); }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 16px;
+           border-bottom: 1px solid hsl(var(--border)); background: hsl(var(--card)); }
+  header h1 { font-size: 16px; margin: 0; }
+  header .crumb { color: hsl(var(--muted-fg)); }
+  header .spacer { flex: 1; }
+  main { max-width: 1100px; margin: 0 auto; padding: 16px 16px 64px; display: grid; gap: 16px; }
+  section { background: hsl(var(--card)); border: 1px solid hsl(var(--border)); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; margin: 0 0 10px; color: hsl(var(--muted-fg)); }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .btn, select, input[type=search] {
+    font: inherit; color: inherit; background: hsl(var(--card)); border: 1px solid hsl(var(--border));
+    border-radius: 7px; padding: 5px 10px; }
+  .btn { cursor: pointer; text-decoration: none; }
+  .btn:hover { background: hsl(var(--muted)); }
+  input[type=search] { flex: 1; min-width: 200px; padding: 8px 12px; font-size: 15px; }
+  .muted { color: hsl(var(--muted-fg)); }
+  .hit { padding: 8px 0; border-top: 1px solid hsl(var(--border)); overflow-wrap: anywhere; }
+  .hit:first-child { border-top: 0; }
+  .kind { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px;
+          background: hsl(var(--muted)); color: hsl(var(--muted-fg)); margin-right: 6px; }
+  mark { background: hsl(var(--mark)); color: inherit; border-radius: 3px; padding: 0 1px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin: 10px 0 14px; }
+  .tile { background: hsl(var(--muted)); border-radius: 8px; padding: 8px 10px; }
+  .tile b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+  .tile span { font-size: 12px; color: hsl(var(--muted-fg)); }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 5px 10px; border-top: 1px solid hsl(var(--border)); white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  th { font-weight: 600; color: hsl(var(--muted-fg)); font-size: 12px; border-top: 0; }
+  details { border-top: 1px solid hsl(var(--border)); padding: 6px 0; }
+  details:first-of-type { border-top: 0; }
+  summary { cursor: pointer; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 2px; font: inherit; color: hsl(var(--muted-fg)); }
+  code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<header>
+  <h1>tarmac</h1>
+  <span class="crumb">history &amp; search</span>
+  <span class="spacer"></span>
+  <a class="btn" href="index.html">Dashboard</a>
+  <a class="btn" href="tasks.html">Tasks</a>
+  <a class="btn" href="releases.html">Releases</a>
+</header>
+
+<main>
+  <section>
+    <h2>Search everything</h2>
+    <div class="row">
+      <input type="search" id="q" placeholder="Tasks, standup notes, decisions, achievements, snippets, bookmarks…" autofocus />
+    </div>
+    <div id="hits" class="muted" style="margin-top:10px">Type to search. Every word must match; partial words are fine.</div>
+  </section>
+
+  <section>
+    <div class="row">
+      <h2 style="margin:0;flex:1">Activity</h2>
+      <select id="range" aria-label="Date range">
+        <option value="30">Last 30 days</option>
+        <option value="90">Last 90 days</option>
+        <option value="365">Last 12 months</option>
+        <option value="0">All time</option>
+      </select>
+    </div>
+    <div id="totals" class="tiles"></div>
+    <div class="scroll" id="months"></div>
+  </section>
+
+  <section>
+    <h2>Standup notes</h2>
+    <div id="notes" class="muted">Loading…</div>
+  </section>
+
+  <section>
+    <div class="row">
+      <h2 style="margin:0;flex:1">Versions</h2>
+      <select id="doc" aria-label="Document">
+        <option value="tarmac:state">Dashboard</option>
+        <option value="tarmac:tasks">Task board</option>
+        <option value="tarmac:releases">Release calendar</option>
+      </select>
+    </div>
+    <p class="muted" style="margin:8px 0">Earlier copies kept automatically (about one an hour, thinning to one a day after a week). Restoring keeps the current copy as a version too.</p>
+    <div class="scroll" id="versions"></div>
+  </section>
+
+  <section>
+    <div class="row">
+      <h2 style="margin:0;flex:1">Storage</h2>
+      <button class="btn" id="btn-backup">Back up now</button>
+    </div>
+    <div id="storage" class="muted" style="margin-top:8px">Loading…</div>
+  </section>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  const $ = (s) => document.querySelector(s);
+  function escapeHtml(s) {
+    return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+  // Server marks matches with ⟦ ⟧; escape first, then turn the markers into <mark>.
+  const marked = (s) => escapeHtml(s).replace(/⟦/g, "<mark>").replace(/⟧/g, "</mark>");
+  const api = (url, opts) => fetch(url, opts).then(r => r.ok ? r.json() : r.json().then(e => { throw new Error(e.error || r.status); }));
+  const when = (iso) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+  const num = (n) => (Math.round((Number(n) || 0) * 10) / 10).toLocaleString();
+  function dateKey(d) {
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  }
+
+  // ── theme (read-only, same rule as the other pages) ────────────────────
+  function applyTheme() {
+    try {
+      const t = (JSON.parse(localStorage.getItem("tarmac:state") || "null") || {}).theme || "system";
+      const dark = t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+      document.documentElement.classList.toggle("dark", dark);
+    } catch {}
+  }
+  applyTheme();
+  window.addEventListener("storage", (e) => { if (e.key === "tarmac:state") { applyTheme(); loadActivity(); } });
+
+  // ── search ─────────────────────────────────────────────────────────────
+  const WHERE = { "tarmac:tasks": "tasks.html", "tarmac:releases": "releases.html" };
+  let searchSeq = 0, searchTimer = null;
+  function runSearch() {
+    const q = $("#q").value.trim(), seq = ++searchSeq;
+    if (!q) { $("#hits").innerHTML = "Type to search. Every word must match; partial words are fine."; return; }
+    api("/api/search?limit=50&q=" + encodeURIComponent(q)).then(rows => {
+      if (seq !== searchSeq) return;                     // a newer query is already on its way
+      $("#hits").innerHTML = rows.length ? rows.map(r => `
+        <div class="hit">
+          <span class="kind">${escapeHtml(r.kind)}</span>${r.date ? `<span class="muted">${escapeHtml(r.date)}</span> ` : ""}
+          <a href="${WHERE[r.source] || "index.html"}" style="color:inherit"><strong>${marked(r.title)}</strong></a>
+          ${r.body ? `<div class="muted">${marked(r.body)}</div>` : ""}
+        </div>`).join("") : "Nothing matches.";
+    }).catch(err => { $("#hits").textContent = "Search failed: " + err.message; });
+  }
+  $("#q").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 150); });
+
+  // ── activity + standup notes (from the never-pruned daily archive) ─────
+  const METRICS = [
+    ["blocks", "Focus blocks"], ["interruptions", "Interruptions"], ["focusHours", "Focus hours"],
+    ["meetingHours", "Meeting hours"], ["water", "Water"], ["walks", "Walks"], ["standups", "Standup days"]
+  ];
+  const blank = () => ({ blocks: 0, interruptions: 0, focusHours: 0, meetingHours: 0, water: 0, walks: 0, standups: 0 });
+  function tally(into, applet, d) {
+    if (applet === "deepwork") { into.blocks += d.blocks || 0; into.interruptions += d.interruptions || 0; }
+    if (applet === "tally") { into.focusHours += d.focusHours || 0; into.meetingHours += d.meetingHours || 0; }
+    if (applet === "water") into.water += d.count || 0;
+    if (applet === "walks") into.walks += d.count || 0;
+    if (applet === "standup" && d.text) into.standups += 1;
+  }
+  function loadActivity() {
+    const days = Number($("#range").value);
+    const from = days ? dateKey(new Date(Date.now() - (days - 1) * 86400000)) : "";
+    api("/api/daily" + (from ? "?from=" + from : "")).then(rows => {
+      const total = blank(), months = {}, notes = [];
+      rows.forEach(({ date, applet, data }) => {
+        tally(total, applet, data);
+        tally(months[date.slice(0, 7)] || (months[date.slice(0, 7)] = blank()), applet, data);
+        if (applet === "standup" && data.text) notes.push({ date, text: data.text });
+      });
+      $("#totals").innerHTML = METRICS.map(([k, label]) =>
+        `<div class="tile"><b>${num(total[k])}</b><span>${label}</span></div>`).join("");
+      const keys = Object.keys(months).sort().reverse();
+      $("#months").innerHTML = keys.length ? `<table>
+        <thead><tr><th>Month</th>${METRICS.map(m => `<th>${m[1]}</th>`).join("")}</tr></thead>
+        <tbody>${keys.map(m => `<tr><td>${escapeHtml(m)}</td>${METRICS.map(([k]) => `<td>${num(months[m][k])}</td>`).join("")}</tr>`).join("")}</tbody>
+      </table>` : `<p class="muted">Nothing recorded in this range yet. Days appear here as you use the dashboard.</p>`;
+      $("#notes").innerHTML = notes.length ? notes.reverse().map(n =>
+        `<details><summary>${escapeHtml(n.date)} <span class="muted">— ${escapeHtml(n.text.split("\n")[0].slice(0, 90))}</span></summary><pre>${escapeHtml(n.text)}</pre></details>`
+      ).join("") : "No standup notes in this range.";
+    }).catch(err => { $("#months").textContent = "Couldn't load activity: " + err.message; });
+  }
+  $("#range").addEventListener("change", loadActivity);
+
+  // ── versions ───────────────────────────────────────────────────────────
+  const REASONS = {
+    auto: "automatic", conflict: "unsaved copy from a clash", delete: "before a reset", mcp: "before a change by Claude",
+    "before-restore": "before a restore", "before-import": "before an import"
+  };
+  function loadVersions() {
+    api("/api/history?key=" + encodeURIComponent($("#doc").value)).then(rows => {
+      $("#versions").innerHTML = rows.length ? `<table>
+        <thead><tr><th>Saved</th><th>Why</th><th>Size</th><th></th></tr></thead>
+        <tbody>${rows.map(v => `<tr>
+          <td>${escapeHtml(when(v.saved_at))}</td>
+          <td style="text-align:left">${escapeHtml(REASONS[v.reason] || v.reason)}</td>
+          <td>${num(v.bytes / 1024)} KB</td>
+          <td><button class="btn" data-restore="${Number(v.id)}" data-when="${escapeHtml(when(v.saved_at))}">Restore</button></td>
+        </tr>`).join("")}</tbody></table>` : `<p class="muted">No earlier versions yet.</p>`;
+    }).catch(err => { $("#versions").textContent = "Couldn't load versions: " + err.message; });
+  }
+  $("#doc").addEventListener("change", loadVersions);
+  $("#versions").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-restore]"); if (!b) return;
+    if (!confirm(`Replace the current data with the version from ${b.dataset.when}? The current copy is kept as a version.`)) return;
+    api(`/api/history/${b.dataset.restore}/restore`, { method: "POST" })
+      .then(loadVersions).catch(err => alert("Restore failed: " + err.message));
+  });
+
+  // ── storage ────────────────────────────────────────────────────────────
+  function loadStorage() {
+    api("/api/health").then(h => {
+      const kb = h.docs.reduce((n, d) => n + d.bytes, 0) / 1024;
+      $("#storage").innerHTML = `
+        <div>Database: <code>${escapeHtml(h.database)}</code></div>
+        <div>Backups: <code>${escapeHtml(h.backupDir)}</code> — ${h.backups} kept, latest ${escapeHtml(h.lastBackup || "none yet")}</div>
+        <div>${h.docs.length} of 3 documents saved (${num(kb)} KB) · ${h.archivedDays} day${h.archivedDays === 1 ? "" : "s"} archived${h.firstDay ? " since " + escapeHtml(h.firstDay) : ""}</div>`;
+    }).catch(err => { $("#storage").textContent = "Couldn't reach the server: " + err.message; });
+  }
+  $("#btn-backup").addEventListener("click", () => {
+    api("/api/backup", { method: "POST" }).then(loadStorage).catch(err => alert("Backup failed: " + err.message));
+  });
+
+  loadActivity(); loadVersions(); loadStorage();
+})();
+</script>
+</body>
+</html>

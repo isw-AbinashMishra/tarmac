@@ -17,6 +17,9 @@ CSS. Works opened directly via `file://`.
 | `releases.html`               | REM release calendar page: milestones, sprints, time off and a dev-days calculator. Own storage key (`tarmac:releases`) and own Export/Import. |
 | `initiatives.html`            | Initiatives whiteboard: stickies grouped in zones, arrows for what feeds what, and notes. Each sticky holds details, a next step, a status, a Jira epic and links, can be marked Live (being worked on now), and drags to reorder or change zone. Filter chips in the top bar narrow the board by status or Live. Own storage key (`tarmac:initiatives`) and own Export/Import. |
 | `deployments.html`, `deployments-server.js` | PR deployments status for the Jenkins job `REM-Scrum-PM-DEPLOY-Test-V2`. Needs the local server: double-click `tarmac.cmd` (starts it in a visible window, closing the window stops it, and opens http://127.0.0.1:8765/). The same server also serves the dashboard and proxies read-only Jenkins calls; credentials go in a git-ignored `.env` (copy `.env.example`). The Deploys button on the dashboard opens it; opening `index.html` as a file still works without the server. |
+| `tasks.html`                  | Task board page. Own storage key (`tarmac:tasks`).               |
+| `server/`                     | **Optional** local server: saves to a SQLite file, keeps history forever, adds search, backups and an MCP endpoint. See [Local server](#local-server-optional). |
+| `migrate.html`                | One-time helper to move your browser data into the local server. |
 | `README.md`                   | This file.                                                       |
 | `tarmac-config.example.json`  | A filled-in example you can **Import** to see the dashboard populated, or use as a template for your own backup JSON. |
 
@@ -37,6 +40,74 @@ Open `index.html` in Chrome. That's it.
 2. **Add a new page** and paste the file address, e.g. `file:///D:/source/tarmac/index.html`.
 3. Home button: Settings → **Appearance** → enable **Show home button** → same address.
 4. Right-click the tab → **Pin** so it survives restarts.
+
+---
+
+## Local server (optional)
+
+Opening the files directly keeps working exactly as before. Running the small server
+in `server/` and opening `http://localhost:4747` instead adds:
+
+| You get                    | How                                                                 |
+| -------------------------- | ------------------------------------------------------------------- |
+| Data that survives Chrome  | Every save also lands in a SQLite file on disk (`%LOCALAPPDATA%\tarmac\tarmac.db`). |
+| History past 30 days       | Day-scoped data (standup, focus, tally, water, walks) is archived and never pruned. |
+| Search                     | One box across tasks, to-dos, standup notes, decisions, achievements, snippets, bookmarks, milestones. |
+| Undo for bad days          | A version of each page's data about once an hour; restore any of them. |
+| Backups                    | A full copy of the database every day (14 dailies + the first of each month). |
+| Claude access              | An MCP endpoint so Claude can list/add/update tasks, add achievements and decisions, search, and summarise a date range. |
+
+The bottom-left pill shows the save status and links to **History & search**
+(`/history.html`), where all of the above lives.
+
+Requirements: Node 22.5 or newer. No `npm install`, no build step.
+
+### Start it
+
+```
+node server/server.js
+```
+
+Then use `http://localhost:4747` as your homepage instead of the `file://` address.
+To start it automatically at sign-in (Windows):
+
+```
+powershell -ExecutionPolicy Bypass -File server\install-autostart.ps1
+```
+
+(`-Remove` undoes it.)
+
+### Move your existing data across (once)
+
+The `file://` pages and `http://localhost:4747` are different sites to Chrome, so
+they don't share storage.
+
+1. Open `migrate.html` the way you open `index.html` today and click **Download**.
+2. `node server/server.js import <path to tarmac-migration.json>`
+3. Open `http://localhost:4747`.
+
+`import` also accepts a single page's own Export file. From then on, use the
+localhost address; the `file://` copy keeps its old data and no longer changes.
+
+### Connect Claude Code
+
+```
+claude mcp add --transport http tarmac http://localhost:4747/mcp
+```
+
+### Good to know
+
+- **If the server is not running**, the localhost page won't load. An already-open
+  tab keeps working, holds your changes in the browser, and sends them when the
+  server is back.
+- **If two places change the same thing**, the copy on the server is kept and the
+  other is stored under History → Versions, so nothing is lost.
+- The server only listens on your own machine (`127.0.0.1`) and refuses requests
+  from other websites.
+- Other commands: `node server/server.js export [file]`, `node server/server.js backup`.
+  Settings: `TARMAC_PORT`, `TARMAC_DATA` environment variables.
+- Don't point `TARMAC_DATA` at a OneDrive/Dropbox folder — sync tools can corrupt a
+  live database. Copy the files in `backups\` there instead.
 
 ---
 

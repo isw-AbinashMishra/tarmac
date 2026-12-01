@@ -535,7 +535,13 @@
     } catch {}
   }
   applyTheme();
-  window.addEventListener("storage", (e) => { if (e.key === "tarmac:state") applyTheme(); });
+  window.addEventListener("storage", (e) => {
+    if (e.key === "tarmac:state") applyTheme();
+    // Another tab (or the optional local server) saved the board: adopt it.
+    if (e.key === KEY && e.newValue) {
+      try { state = normalize(JSON.parse(e.newValue)); render(); } catch {}
+    }
+  });
 
   // ── ui state ─────────────────────────────────────────────────────────
   let view = "kanban";
