@@ -73,6 +73,8 @@
         if (e.rev === srv.rev) { synced[k] = null; return; }   // only we changed it: keep ours, push below
         stash(k, local);                                       // both changed: server wins, ours is kept in History
         notices.push("Newer data was saved elsewhere; this browser's unsaved copy is under History → Versions.");
+      } else if (!e.rev && local != null) {
+        stash(k, local);                                       // first contact (say, after an import): server wins, ours is kept too
       }
       if (put(k, srv.json)) { e.rev = srv.rev; e.dirty = false; }
     });
