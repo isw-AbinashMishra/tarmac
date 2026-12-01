@@ -104,6 +104,7 @@
         <option value="tarmac:state">Dashboard</option>
         <option value="tarmac:tasks">Task board</option>
         <option value="tarmac:releases">Release calendar</option>
+        <option value="tarmac:initiatives">Initiatives</option>
       </select>
     </div>
     <p class="muted" style="margin:8px 0">Earlier copies kept automatically (about one an hour, thinning to one a day after a week). Restoring keeps the current copy as a version too.</p>
@@ -147,7 +148,7 @@
   window.addEventListener("storage", (e) => { if (e.key === "tarmac:state") { applyTheme(); loadActivity(); } });
 
   // ── search ─────────────────────────────────────────────────────────────
-  const WHERE = { "tarmac:tasks": "tasks.html", "tarmac:releases": "releases.html" };
+  const WHERE = { "tarmac:tasks": "tasks.html", "tarmac:releases": "releases.html", "tarmac:initiatives": "initiatives.html" };
   let searchSeq = 0, searchTimer = null;
   function runSearch() {
     const q = $("#q").value.trim(), seq = ++searchSeq;

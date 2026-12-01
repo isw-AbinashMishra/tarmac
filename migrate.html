@@ -25,12 +25,12 @@
   <p><button id="go">Download tarmac-migration.json</button></p>
   <p>Then, in the tarmac folder, run:</p>
   <p><code>node server/server.js import &lt;path to tarmac-migration.json&gt;</code></p>
-  <p>and open <code>http://localhost:4747</code>.</p>
+  <p>and open <code>http://127.0.0.1:8765</code>.</p>
 
 <script>
 (function () {
   "use strict";
-  const KEYS = { "tarmac:state": "Dashboard", "tarmac:tasks": "Task board", "tarmac:releases": "Release calendar" };
+  const KEYS = { "tarmac:state": "Dashboard", "tarmac:tasks": "Task board", "tarmac:releases": "Release calendar", "tarmac:initiatives": "Initiatives" };
   const docs = {};
   const found = document.getElementById("found");
   Object.keys(KEYS).forEach(key => {

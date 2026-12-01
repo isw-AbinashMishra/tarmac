@@ -2,28 +2,31 @@
 // ============================================================================
 //  tarmac local server — optional. The pages still work from file:// without it.
 //
-//  What it adds when you open http://localhost:4747 instead of the file:
+//  What it adds when you open http://127.0.0.1:8765 instead of the file:
 //    - every save lands in a SQLite file on disk (not only in Chrome's storage)
 //    - day-scoped data is archived forever (the page still prunes at 30 days)
 //    - full-text search across tasks, notes, decisions, snippets, achievements
 //    - hourly version snapshots + a nightly backup of the whole database
 //    - an MCP endpoint (/mcp) so Claude can read and add tasks / achievements
+//    - the PR deployments page (deployments.html), via a read-only Jenkins proxy
 //
 //  Zero dependencies: Node 22.5+ (built-in node:sqlite). No build step.
 //
 //  Usage:
-//    node server/server.js                 start the server
+//    node server/server.js                 start the server (or double-click tarmac.cmd)
 //    node server/server.js import <file>   load a migrate.html / Export file
 //    node server/server.js export [file]   dump every document as JSON
 //    node server/server.js backup          write a backup now
 //
-//  Env: TARMAC_PORT (default 4747), TARMAC_DATA (default %LOCALAPPDATA%\tarmac)
+//  Env: TARMAC_PORT (default 8765), TARMAC_DATA (default %LOCALAPPDATA%\tarmac),
+//       JENKINS_URL / JENKINS_USER / JENKINS_TOKEN (or a git-ignored .env in the repo root)
 //
 //  SECTIONS (grep the quoted anchor):
 //    "Storage"      schema, migrations, getDoc / writeDoc
 //    "Projection"   daily archive + search index derived from each document
 //    "Backups"      nightly VACUUM INTO + retention, history pruning
 //    "MCP"          tool definitions + JSON-RPC handler
+//    "Jenkins"      read-only proxy for the PR deployments page
 //    "HTTP"         routing, page injection, SSE
 //    "CLI"          import / export / backup / serve
 // ============================================================================
@@ -36,17 +39,22 @@ const os = require("node:os");
 const { DatabaseSync } = require("node:sqlite");
 
 const ROOT = path.resolve(__dirname, "..");
-const PORT = Number(process.env.TARMAC_PORT) || 4747;
+const PORT = Number(process.env.TARMAC_PORT) || 8765;
+// The one address the pages are served from. localStorage is per-origin, so
+// "localhost" is redirected here rather than served.
+const HOST = "127.0.0.1";
+const SITE = `http://${HOST}:${PORT}`;
 const DATA_DIR = process.env.TARMAC_DATA ||
   path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), ".local", "share"), "tarmac");
 const DB_PATH = path.join(DATA_DIR, "tarmac.db");
 const BACKUP_DIR = path.join(DATA_DIR, "backups");
 
-// The three localStorage keys the pages own. One JSON document each.
+// The localStorage keys the pages own. One JSON document each.
 const STATE_KEY = "tarmac:state";
 const TASKS_KEY = "tarmac:tasks";
 const RELEASES_KEY = "tarmac:releases";
-const DOC_KEYS = [STATE_KEY, TASKS_KEY, RELEASES_KEY];
+const INITIATIVES_KEY = "tarmac:initiatives";
+const DOC_KEYS = [STATE_KEY, TASKS_KEY, RELEASES_KEY, INITIATIVES_KEY];
 
 const SNAPSHOT_EVERY_MS = 60 * 60 * 1000;   // at most one automatic version per hour
 const KEEP_DAILY_BACKUPS = 14;
@@ -175,6 +183,12 @@ function project(key, data) {
     arr(data.milestones).forEach(m => add("milestone", m.id, m.date, text(m.release, m.name), m.category));
     arr(data.sprints).forEach(s => add("sprint", s.id, s.start, s.name, text(s.remRelease, s.notes)));
     arr(data.timeOff).forEach(o => add("time off", o.id, o.start, o.label, o.kind));
+  } else if (key === INITIATIVES_KEY) {
+    const zoneName = {};
+    arr(data.zones).forEach(z => { zoneName[z.id] = z.name; });
+    arr(data.initiatives).forEach(i => add("initiative", i.id, "", text(i.name, i.sub),
+      text(i.note, i.details, i.epic, zoneName[i.zone], i.status)));
+    arr(data.notes).forEach(x => add("board note", x.id, "", x.text, ""));
   }
 }
 
@@ -264,13 +278,16 @@ function maintenance() {
 // ============================================================================
 const TASK_STATUSES = ["backlog", "today", "doing", "blocked", "review", "done"];
 const TASK_PRIORITIES = ["low", "medium", "high"];
+// Same values and limits as normalize() in initiatives.html.
+const INITIATIVE_STATUSES = ["experiment", "proposed", "planned", "progress", "hold", "done"];
+const EPIC_KEY = /^[A-Z][A-Z0-9]+-\d+$/;
 const newId = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
 function readObj(key) { const d = getDoc(key); return d ? JSON.parse(d.json) : null; }
 function saveObj(key, obj) { return writeDoc(key, JSON.stringify(obj), "mcp", { keep: "mcp" }); }
 function dashboardState() {
   const s = readObj(STATE_KEY);
-  if (!s) throw new Error("No dashboard data on the server yet. Open http://localhost:" + PORT + " once first.");
+  if (!s) throw new Error("No dashboard data on the server yet. Open " + SITE + " once first.");
   return s;
 }
 function oneOf(v, list, name) {
@@ -282,6 +299,25 @@ function need(v, name) {
   return v.trim();
 }
 const optDate = (v, name) => { if (v && !isDateKey(v)) throw new Error(`${name} must be YYYY-MM-DD`); return v || ""; };
+const clip = (v, max) => String(v == null ? "" : v).trim().slice(0, max);
+function optEpic(v) {
+  const e = clip(v, 20);
+  if (e && !EPIC_KEY.test(e)) throw new Error("epic must look like LA-1234");
+  return e;
+}
+// The board document, or a fresh one-zone board when the page has never saved.
+function initiativesDoc() {
+  const doc = readObj(INITIATIVES_KEY);
+  if (doc && Array.isArray(doc.zones) && doc.zones.length && Array.isArray(doc.initiatives)) return doc;
+  return { version: 5, zones: [{ id: "general", name: "General" }], initiatives: [], deps: [], notes: [], theme: "light" };
+}
+// Accepts a zone id or its name (case-insensitive).
+function findZone(doc, zone) {
+  const want = String(zone).trim().toLowerCase();
+  const hit = arr(doc.zones).find(z => String(z.id).toLowerCase() === want || String(z.name).toLowerCase() === want);
+  if (!hit) throw new Error("No zone \"" + zone + "\". Zones: " + arr(doc.zones).map(z => z.name).join(", "));
+  return hit;
+}
 
 function summarize(from, to) {
   const totals = { days: 0, focusBlocks: 0, interruptions: 0, focusHours: 0, meetingHours: 0, water: 0, walks: 0, standupDays: 0 };
@@ -301,7 +337,7 @@ function summarize(from, to) {
 const TOOLS = [
   {
     name: "search",
-    description: "Full-text search across tarmac: tasks, to-dos, standup notes (all dates), decisions, achievements, snippets, blockers, bookmarks, release milestones and sprints.",
+    description: "Full-text search across tarmac: tasks, to-dos, standup notes (all dates), decisions, achievements, snippets, blockers, bookmarks, release milestones and sprints, and initiatives.",
     inputSchema: { type: "object", properties: { query: { type: "string" }, limit: { type: "integer" } }, required: ["query"] },
     run: (a) => search(need(a.query, "query"), a.limit)
       .map(r => ({ kind: r.kind, id: r.ref, date: r.date, title: r.title.replace(/[⟦⟧]/g, ""), text: r.body.replace(/[⟦⟧]/g, "") }))
@@ -371,6 +407,78 @@ const TOOLS = [
       if (a.progress != null) task.progress = Math.max(0, Math.min(100, Number(a.progress) || 0));
       saveObj(TASKS_KEY, doc);
       return task;
+    }
+  },
+  {
+    name: "list_initiatives",
+    description: "List initiatives on the whiteboard with their zone, optionally filtered by status (" + INITIATIVE_STATUSES.join(", ") + "), zone (id or name) or live (being worked on now). Also returns the zones.",
+    inputSchema: { type: "object", properties: { status: { type: "string", enum: INITIATIVE_STATUSES }, zone: { type: "string" }, live: { type: "boolean" } } },
+    run: (a) => {
+      oneOf(a.status, INITIATIVE_STATUSES, "status");
+      const doc = initiativesDoc();
+      const zone = a.zone ? findZone(doc, a.zone) : null;
+      const zoneName = {};
+      arr(doc.zones).forEach(z => { zoneName[z.id] = z.name; });
+      return {
+        zones: arr(doc.zones).map(z => ({ id: z.id, name: z.name })),
+        initiatives: arr(doc.initiatives)
+          .filter(i => (!a.status || i.status === a.status) && (!zone || i.zone === zone.id) && (a.live == null || !!i.live === !!a.live))
+          .map(i => Object.assign({}, i, { zoneName: zoneName[i.zone] || "" }))
+      };
+    }
+  },
+  {
+    name: "add_initiative",
+    description: "Add an initiative sticky to the whiteboard. Zone is an existing zone id or name (defaults to the first zone); status defaults to proposed.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Up to 60 characters" }, sub: { type: "string", description: "Subtitle, up to 40" },
+        zone: { type: "string" }, status: { type: "string", enum: INITIATIVE_STATUSES }, live: { type: "boolean" },
+        note: { type: "string", description: "Next step, up to 80" }, details: { type: "string", description: "Up to 600" },
+        epic: { type: "string", description: "Jira epic key, e.g. LA-1234" }
+      },
+      required: ["name"]
+    },
+    run: (a) => {
+      const doc = initiativesDoc();
+      const zone = a.zone ? findZone(doc, a.zone) : doc.zones[0];
+      const item = {
+        id: newId("i"), zone: zone.id, name: need(a.name, "name").slice(0, 60), sub: clip(a.sub, 40),
+        status: oneOf(a.status, INITIATIVE_STATUSES, "status") || "proposed", live: a.live === true,
+        note: clip(a.note, 80), details: clip(a.details, 600), epic: optEpic(a.epic), links: []
+      };
+      doc.initiatives = arr(doc.initiatives).concat(item);
+      saveObj(INITIATIVES_KEY, doc);
+      return item;
+    }
+  },
+  {
+    name: "update_initiative",
+    description: "Change fields of an existing initiative by id (get ids from list_initiatives or search).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string" }, name: { type: "string" }, sub: { type: "string" }, zone: { type: "string" },
+        status: { type: "string", enum: INITIATIVE_STATUSES }, live: { type: "boolean" },
+        note: { type: "string" }, details: { type: "string" }, epic: { type: "string", description: "Jira epic key, or empty to clear" }
+      },
+      required: ["id"]
+    },
+    run: (a) => {
+      const doc = initiativesDoc();
+      const item = arr(doc.initiatives).find(i => String(i.id) === String(a.id));
+      if (!item) throw new Error("No initiative with id " + a.id);
+      if (a.name != null) item.name = need(a.name, "name").slice(0, 60);
+      if (a.sub != null) item.sub = clip(a.sub, 40);
+      if (a.zone != null) item.zone = findZone(doc, a.zone).id;
+      if (a.status != null) item.status = oneOf(a.status, INITIATIVE_STATUSES, "status");
+      if (a.live != null) item.live = a.live === true;
+      if (a.note != null) item.note = clip(a.note, 80);
+      if (a.details != null) item.details = clip(a.details, 600);
+      if (a.epic != null) item.epic = optEpic(a.epic);
+      saveObj(INITIATIVES_KEY, doc);
+      return item;
     }
   },
   {
@@ -465,6 +573,53 @@ function mcpHandle(msg) {
 }
 
 // ============================================================================
+//  Jenkins — read-only proxy for the PR deployments page (deployments.html).
+//  Two fixed upstream paths are the only things it will ever request.
+// ============================================================================
+const JENKINS_JOB = "REM-Scrum-PM-DEPLOY-Test-V2";
+const BUILDS_PATH = `/job/${JENKINS_JOB}/api/json?tree=` + encodeURIComponent(
+  "builds[number,result,building,timestamp,duration,estimatedDuration,url,actions[parameters[name,value]]]{0,25}");
+const QUEUE_PATH = "/queue/api/json?tree=" + encodeURIComponent(
+  "items[id,why,inQueueSince,task[name],actions[parameters[name,value]]]");
+
+// Minimal KEY=VALUE parser for the .env in the repo root; existing environment variables win.
+function loadEnvFile() {
+  try {
+    const lines = fs.readFileSync(path.join(ROOT, ".env"), "utf8").split(/\r?\n/);
+    for (const line of lines) {
+      const m = line.match(/^\s*([A-Z_]+)\s*=\s*(.*?)\s*$/);
+      if (!m || line.trim().startsWith("#")) continue;
+      const v = m[2].replace(/^(['"])(.*)\1$/, "$2");
+      if (v && !process.env[m[1]]) process.env[m[1]] = v;
+    }
+  } catch (e) { /* no .env file: rely on the environment */ }
+}
+const jenkinsMissing = () => ["JENKINS_URL", "JENKINS_USER", "JENKINS_TOKEN"].filter(k => !process.env[k]);
+const jenkinsBase = () => process.env.JENKINS_URL.replace(/\/+$/, "");
+
+async function jenkinsGet(upstreamPath) {
+  const auth = Buffer.from(`${process.env.JENKINS_USER}:${process.env.JENKINS_TOKEN}`).toString("base64");
+  const res = await fetch(jenkinsBase() + upstreamPath, {
+    method: "GET",
+    headers: { Authorization: `Basic ${auth}`, Accept: "application/json" },
+    signal: AbortSignal.timeout(15000)
+  });
+  if (!res.ok) throw Object.assign(new Error(`Jenkins answered HTTP ${res.status}`), { upstream: true });
+  return res.json();
+}
+// Always answers 200: the page shows { ok: false } as a banner.
+async function jenkinsProxy(res, upstreamPath, shape) {
+  const missing = jenkinsMissing();
+  if (missing.length) return sendJson(res, 200, { ok: false, missing });
+  try {
+    sendJson(res, 200, { ok: true, data: shape(await jenkinsGet(upstreamPath)) });
+  } catch (e) {
+    // Message only: never echo headers or the request URL.
+    sendJson(res, 200, { ok: false, error: e.upstream ? e.message : "Could not reach Jenkins (" + ((e.cause && e.cause.code) || e.name) + ")" });
+  }
+}
+
+// ============================================================================
 //  HTTP
 // ============================================================================
 // Pages are served from the repo as-is, with the saved documents and the sync
@@ -472,7 +627,8 @@ function mcpHandle(msg) {
 // files themselves carry no server code and keep working from file://.
 const PAGES = {
   "/": "index.html", "/index.html": "index.html", "/tasks.html": "tasks.html",
-  "/releases.html": "releases.html", "/history.html": "server/history.html"
+  "/releases.html": "releases.html", "/initiatives.html": "initiatives.html",
+  "/deployments.html": "deployments.html", "/history.html": "server/history.html"
 };
 
 // '<' could close the <script>; U+2028 / U+2029 are legal in JSON but end a line in JS.
@@ -545,19 +701,25 @@ function health() {
 
 async function handle(req, res) {
   if (!isLocalRequest(req)) return sendJson(res, 403, { error: "forbidden" });
-  const url = new URL(req.url, `http://localhost:${PORT}`);
+  const url = new URL(req.url, SITE);
   const route = url.pathname, method = req.method;
 
   if (method === "GET" && PAGES[route]) {
     // One origin only: localStorage is per-origin, so 127.0.0.1 and localhost must not both be used.
-    if ((req.headers.host || "").startsWith("localhost:")) return servePage(res, PAGES[route]);
-    res.writeHead(302, { Location: `http://localhost:${PORT}${req.url}` }); return res.end();
+    if ((req.headers.host || "").startsWith(HOST + ":")) return servePage(res, PAGES[route]);
+    res.writeHead(302, { Location: SITE + req.url }); return res.end();
   }
   if (method === "GET" && route === "/api/health") return sendJson(res, 200, health());
   if (method === "GET" && route === "/api/events") return openStream(req, res);
   if (method === "GET" && route === "/api/search") return sendJson(res, 200, search(url.searchParams.get("q"), url.searchParams.get("limit")));
   if (method === "GET" && route === "/api/daily") return sendJson(res, 200, dailyRows(url.searchParams.get("from"), url.searchParams.get("to")));
   if (method === "POST" && route === "/api/backup") return sendJson(res, 200, { file: backupNow() });
+  if (method === "GET" && route === "/api/builds") {
+    return jenkinsProxy(res, BUILDS_PATH, d => ({ job: JENKINS_JOB, base: jenkinsBase(), builds: d.builds || [] }));
+  }
+  if (method === "GET" && route === "/api/queue") {
+    return jenkinsProxy(res, QUEUE_PATH, d => ({ items: (d.items || []).filter(i => i.task && i.task.name === JENKINS_JOB) }));
+  }
 
   if (route === "/api/history" && method === "GET") {
     const key = url.searchParams.get("key");
@@ -623,11 +785,13 @@ function serve() {
     console.error(e.code === "EADDRINUSE" ? `tarmac: port ${PORT} is in use — is tarmac already running?` : "tarmac: " + e.message);
     process.exit(1);
   });
-  main.listen(PORT, "127.0.0.1", () => {
-    console.log(`tarmac  →  http://localhost:${PORT}`);
+  main.listen(PORT, HOST, () => {
+    console.log(`tarmac  →  ${SITE}`);
     console.log(`data    →  ${DB_PATH}`);
+    const missing = jenkinsMissing();
+    if (missing.length) console.log(`deploys →  off, missing ${missing.join(", ")} (set in .env or the environment)`);
   });
-  // "localhost" may resolve to IPv6 first; listen there too when available.
+  // "localhost" may resolve to IPv6 first; listen there too so it can be redirected.
   http.createServer(onRequest).on("error", () => {}).listen(PORT, "::1");
 
   setInterval(() => broadcast({ ping: 1 }), 25000).unref();   // keep idle streams open
@@ -646,6 +810,7 @@ function importFile(file) {
   if (raw && raw.format === "tarmac-migration" && raw.docs) docs = raw.docs;
   else if (raw && (Array.isArray(raw.tasks) || Array.isArray(raw))) docs[TASKS_KEY] = raw;
   else if (raw && (Array.isArray(raw.milestones) || Array.isArray(raw.sprints) || Array.isArray(raw.timeOff))) docs[RELEASES_KEY] = raw;
+  else if (raw && Array.isArray(raw.zones) && Array.isArray(raw.initiatives)) docs[INITIATIVES_KEY] = raw;
   else if (raw && ["applets", "todos", "bookmarkGroups", "daily", "quotas"].some(k => k in raw)) docs[STATE_KEY] = raw;
   else throw new Error("not a tarmac export (no known fields)");
 
@@ -670,7 +835,7 @@ function main() {
   const [cmd, arg] = process.argv.slice(2);
   openDb();
   try {
-    if (!cmd || cmd === "serve") return serve();
+    if (!cmd || cmd === "serve") { loadEnvFile(); return serve(); }
     if (cmd === "import") { if (!arg) throw new Error("usage: server.js import <file>"); importFile(arg); }
     else if (cmd === "export") exportFile(arg);
     else if (cmd === "backup") console.log("backup written: " + backupNow());

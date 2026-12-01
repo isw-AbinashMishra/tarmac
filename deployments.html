@@ -185,7 +185,7 @@
         running = render();
       }
     } catch (e) {
-      banner("Cannot reach the local tarmac server. Is <code>node deployments-server.js</code> running?", true);
+      banner("Cannot reach the local tarmac server. Is <code>tarmac.cmd</code> running?", true);
     }
     if (running) timer = setTimeout(load, REFRESH_MS);
   }
