@@ -16,9 +16,9 @@ CSS. Works opened directly via `file://`.
 | `index.html`                  | The whole app (inline CSS + JS). This is all you need to run.     |
 | `releases.html`               | REM release calendar page: milestones, sprints, time off and a dev-days calculator. Own storage key (`tarmac:releases`) and own Export/Import. |
 | `initiatives.html`            | Initiatives whiteboard: stickies grouped in zones, arrows for what feeds what, and notes. Each sticky holds details, a next step, a status, a Jira epic and links, can be marked Live (being worked on now), and drags to reorder or change zone. Filter chips in the top bar narrow the board by status or Live. Own storage key (`tarmac:initiatives`) and own Export/Import. |
-| `deployments.html`, `deployments-server.js` | PR deployments status for the Jenkins job `REM-Scrum-PM-DEPLOY-Test-V2`. Needs the local server: double-click `tarmac.cmd` (starts it in a visible window, closing the window stops it, and opens http://127.0.0.1:8765/). The same server also serves the dashboard and proxies read-only Jenkins calls; credentials go in a git-ignored `.env` (copy `.env.example`). The Deploys button on the dashboard opens it; opening `index.html` as a file still works without the server. |
+| `deployments.html`          | PR deployments status for the Jenkins job `REM-Scrum-PM-DEPLOY-Test-V2`. Needs the local server, which proxies two read-only Jenkins calls; credentials go in a git-ignored `.env` (copy `.env.example`). The Deploys button on the dashboard opens it. |
 | `tasks.html`                  | Task board page. Own storage key (`tarmac:tasks`).               |
-| `server/`                     | **Optional** local server: saves to a SQLite file, keeps history forever, adds search, backups and an MCP endpoint. See [Local server](#local-server-optional). |
+| `server/`, `tarmac.cmd`       | **Optional** local server: saves to a SQLite file, keeps history forever, adds search, backups, the deployments page and an MCP endpoint. `tarmac.cmd` starts it. See [Local server](#local-server-optional). |
 | `migrate.html`                | One-time helper to move your browser data into the local server. |
 | `README.md`                   | This file.                                                       |
 | `tarmac-config.example.json`  | A filled-in example you can **Import** to see the dashboard populated, or use as a template for your own backup JSON. |
@@ -46,16 +46,17 @@ Open `index.html` in Chrome. That's it.
 ## Local server (optional)
 
 Opening the files directly keeps working exactly as before. Running the small server
-in `server/` and opening `http://localhost:4747` instead adds:
+in `server/` and opening `http://127.0.0.1:8765` instead adds:
 
 | You get                    | How                                                                 |
 | -------------------------- | ------------------------------------------------------------------- |
 | Data that survives Chrome  | Every save also lands in a SQLite file on disk (`%LOCALAPPDATA%\tarmac\tarmac.db`). |
 | History past 30 days       | Day-scoped data (standup, focus, tally, water, walks) is archived and never pruned. |
-| Search                     | One box across tasks, to-dos, standup notes, decisions, achievements, snippets, bookmarks, milestones. |
+| Search                     | One box across tasks, to-dos, standup notes, decisions, achievements, snippets, bookmarks, milestones, initiatives. |
 | Undo for bad days          | A version of each page's data about once an hour; restore any of them. |
 | Backups                    | A full copy of the database every day (14 dailies + the first of each month). |
-| Claude access              | An MCP endpoint so Claude can list/add/update tasks, add achievements and decisions, search, and summarise a date range. |
+| Claude access              | An MCP endpoint so Claude can list/add/update tasks and initiatives, add achievements and decisions, search, and summarise a date range. |
+| PR deployments             | `deployments.html`, fed by a read-only Jenkins proxy (needs `.env`). |
 
 The bottom-left pill shows the save status and links to **History & search**
 (`/history.html`), where all of the above lives.
@@ -64,11 +65,15 @@ Requirements: Node 22.5 or newer. No `npm install`, no build step.
 
 ### Start it
 
+Double-click `tarmac.cmd`: it starts the server in a visible window (closing the window
+stops it) and opens the dashboard. Or run it yourself:
+
 ```
 node server/server.js
 ```
 
-Then use `http://localhost:4747` as your homepage instead of the `file://` address.
+Then use `http://127.0.0.1:8765` as your homepage instead of the `file://` address.
+(`localhost:8765` redirects there, so the browser only ever keeps one copy of the data.)
 To start it automatically at sign-in (Windows):
 
 ```
@@ -79,25 +84,29 @@ powershell -ExecutionPolicy Bypass -File server\install-autostart.ps1
 
 ### Move your existing data across (once)
 
-The `file://` pages and `http://localhost:4747` are different sites to Chrome, so
+The `file://` pages and `http://127.0.0.1:8765` are different sites to Chrome, so
 they don't share storage.
 
 1. Open `migrate.html` the way you open `index.html` today and click **Download**.
 2. `node server/server.js import <path to tarmac-migration.json>`
-3. Open `http://localhost:4747`.
+3. Open `http://127.0.0.1:8765`.
 
 `import` also accepts a single page's own Export file. From then on, use the
-localhost address; the `file://` copy keeps its old data and no longer changes.
+server address; the `file://` copy keeps its old data and no longer changes.
+
+If this browser already holds data at the server address that differs from what you
+imported, the imported copy is shown and the browser's copy is kept under
+History → Versions.
 
 ### Connect Claude Code
 
 ```
-claude mcp add --transport http tarmac http://localhost:4747/mcp
+claude mcp add --transport http --scope user tarmac http://127.0.0.1:8765/mcp
 ```
 
 ### Good to know
 
-- **If the server is not running**, the localhost page won't load. An already-open
+- **If the server is not running**, the page won't load. An already-open
   tab keeps working, holds your changes in the browser, and sends them when the
   server is back.
 - **If two places change the same thing**, the copy on the server is kept and the

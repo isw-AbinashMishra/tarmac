@@ -7,8 +7,9 @@ Guidance for Claude Code working in this repo.
 **tarmac** — a personal developer dashboard. The entire app is ONE self-contained
 file, `index.html` (inline CSS + JS, vanilla, no framework). It must run when opened
 directly via `file://` as a Chrome homepage / pinned tab. `README.md` is user docs;
-`tarmac-config.example.json` is an importable example backup. `tasks.html` and
-`releases.html` are sibling pages with their own storage keys.
+`tarmac-config.example.json` is an importable example backup. `tasks.html`,
+`releases.html` and `initiatives.html` are sibling pages with their own storage keys;
+`deployments.html` only works when served by the local server.
 
 ## Golden rules (do not break these)
 
@@ -35,16 +36,25 @@ directly via `file://` as a Chrome homepage / pinned tab. `README.md` is user do
 
 ## The optional local server (`server/`)
 
-`node server/server.js` serves the same pages at `http://localhost:4747` and stores
-their data in SQLite (`node:sqlite`, zero npm deps — keep it that way). The golden
+`node server/server.js` (or `tarmac.cmd`) serves the same pages at
+`http://127.0.0.1:8765` and stores their data in SQLite (`node:sqlite`, zero npm deps — keep it that way). The golden
 rules above still hold: the pages must keep working from `file://` with no server.
 
 - **The pages don't know about the server.** `server.js` injects the saved documents
   and `server/sync-client.js` at the top of `<head>` when it serves a page. The client
-  hydrates `localStorage` before the page boots, pushes every write to the three keys
-  (`tarmac:state`, `tarmac:tasks`, `tarmac:releases`), and delivers outside changes as
-  a normal `storage` event. So: pages keep using `localStorage`; never add `fetch()`
-  calls or server checks to `index.html` / `tasks.html` / `releases.html`.
+  hydrates `localStorage` before the page boots, pushes every write to the document keys
+  (`DOC_KEYS`: `tarmac:state`, `tarmac:tasks`, `tarmac:releases`, `tarmac:initiatives`),
+  and delivers outside changes as a normal `storage` event. So: pages keep using
+  `localStorage`; never add `fetch()` calls or server checks to `index.html` /
+  `tasks.html` / `releases.html` / `initiatives.html`.
+- **One address only.** Pages are served from `127.0.0.1`; `localhost` is redirected,
+  because `localStorage` is per-origin. Only the files in `PAGES` are served.
+- **A new page with its own storage key** needs: the key in `DOC_KEYS`, the file in
+  `PAGES`, a branch in `project()` and `importFile()`, and an entry in
+  `server/history.html` and `migrate.html`.
+- **`deployments.html` is the exception** to "no fetch": it has no `file://` mode and
+  reads `/api/builds` and `/api/queue`, the read-only Jenkins proxy ("Jenkins" section,
+  credentials from `.env`). Keep that proxy to fixed upstream paths.
 - **Each page must handle a `storage` event for its own key** (re-read + re-render) —
   that is how changes from Claude/MCP or another browser appear without a reload.
 - **Derived tables are rebuilt on every save** in `project()` (search index) and
