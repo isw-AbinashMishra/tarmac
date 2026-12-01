@@ -254,9 +254,11 @@
       (onHistory ? "" : '<span style="opacity:.7">· History &amp; search</span>');
     pill.style.cssText =
       "position:fixed;left:12px;bottom:12px;z-index:2147483000;display:flex;align-items:center;gap:7px;" +
-      "max-width:min(560px,calc(100vw - 24px));padding:5px 11px;border-radius:999px;" +
-      "font:12px/1.3 system-ui,-apple-system,'Segoe UI',sans-serif;text-decoration:none;" +
-      "color:#fff;background:rgba(24,24,30,.78);box-shadow:0 2px 10px rgba(0,0,0,.18);" +
+      "max-width:min(560px,calc(100vw - 24px));padding:5px 10px;border-radius:6px;" +
+      "font:12px/1.3 Outfit,system-ui,-apple-system,'Segoe UI',sans-serif;text-decoration:none;" +
+      // The pages' own tokens (tarmac ui), with fallbacks for a page that has none.
+      "color:hsl(var(--popover-foreground,240 10% 4%));background:hsl(var(--popover,0 0% 100%));" +
+      "border:1px solid hsl(var(--border,240 6% 90%));box-shadow:0 2px 10px rgba(0,0,0,.14);" +
       "opacity:.5;transition:opacity .15s";
     pill.onmouseenter = function () { pill.style.opacity = "1"; };
     pill.onmouseleave = function () { if (!noteTimer) pill.style.opacity = ".5"; };

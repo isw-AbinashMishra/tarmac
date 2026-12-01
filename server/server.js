@@ -19,7 +19,8 @@
 //    node server/server.js backup          write a backup now
 //
 //  Env: TARMAC_PORT (default 8765), TARMAC_DATA (default %LOCALAPPDATA%\tarmac),
-//       JENKINS_URL / JENKINS_USER / JENKINS_TOKEN (or a git-ignored .env in the repo root)
+//       JENKINS_URL / JENKINS_USER / JENKINS_TOKEN, GITHUB_TOKEN, JIRA_URL / JIRA_USER / JIRA_TOKEN
+//       (or a git-ignored .env in the repo root)
 //
 //  SECTIONS (grep the quoted anchor):
 //    "Storage"      schema, migrations, getDoc / writeDoc
@@ -177,12 +178,15 @@ function project(key, data) {
     arr(data.decisions).forEach(d => add("decision", d.id, d.date, d.decision, d.why));
     arr(data.inprogress).forEach(p => add("in progress", p.id, "", p.title, p.notes));
     arr(data.achievements).forEach(a => add("achievement", a.id, a.date, a.title, text(a.impact, a.tag, a.url)));
-    arr(data.snippets).forEach(s => add("snippet", s.id, "", s.label, text(s.snippet, s.tag)));
+    // A snippet tagged "password" is searchable by label and tag only, never by its value.
+    arr(data.snippets).forEach(s => add("snippet", s.id, "", s.label, /password/i.test(String(s.tag)) ? s.tag : text(s.snippet, s.tag)));
     arr(data.bookmarkGroups).forEach(g => arr(g.links).forEach(l => add("bookmark", l.id, "", l.label, text(g.label, l.url))));
     archiveDaily(data.daily);
   } else if (key === TASKS_KEY) {
+    // A task is also found by the name of the initiative it belongs to.
+    const names = initiativeNames();
     arr(data.tasks || data).forEach(t => add("task", t.id, t.due, t.title,
-      text(t.notes, arr(t.subtasks).map(s => s.title).join("; "), t.group, t.status)));
+      text(t.notes, arr(t.subtasks).map(s => s.title).join("; "), t.group, names[t.initiative], t.status)));
   } else if (key === RELEASES_KEY) {
     arr(data.milestones).forEach(m => add("milestone", m.id, m.date, text(m.release, m.name), m.category));
     arr(data.sprints).forEach(s => add("sprint", s.id, s.start, s.name, text(s.remRelease, s.notes)));
@@ -193,6 +197,9 @@ function project(key, data) {
     arr(data.initiatives).forEach(i => add("initiative", i.id, "", text(i.name, i.sub),
       text(i.note, i.details, i.epic, zoneName[i.zone], i.status)));
     arr(data.notes).forEach(x => add("board note", x.id, "", x.text, ""));
+    // Task rows carry initiative names, so a rename here refreshes them too.
+    const tasks = readObj(TASKS_KEY);
+    if (tasks) project(TASKS_KEY, tasks);
   }
 }
 
@@ -282,7 +289,7 @@ function maintenance() {
 // ============================================================================
 const TASK_STATUSES = ["backlog", "today", "doing", "blocked", "review", "done"];
 const TASK_PRIORITIES = ["low", "medium", "high"];
-// Same values and limits as normalize() in initiatives.html.
+// Same values and limits as normalizeTasks() and normalizeBoard() in work.html.
 const INITIATIVE_STATUSES = ["experiment", "proposed", "planned", "progress", "hold", "done"];
 const EPIC_KEY = /^[A-Z][A-Z0-9]+-\d+$/;
 const newId = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -322,6 +329,18 @@ function findZone(doc, zone) {
   if (!hit) throw new Error("No zone \"" + zone + "\". Zones: " + arr(doc.zones).map(z => z.name).join(", "));
   return hit;
 }
+// Initiative id -> name, for showing and indexing the initiative a task belongs to.
+function initiativeNames() {
+  const names = {};
+  arr((readObj(INITIATIVES_KEY) || {}).initiatives).forEach(i => { if (i && i.id) names[i.id] = String(i.name || ""); });
+  return names;
+}
+// A task's link to an initiative: an existing initiative id, or "" for none.
+function optInitiative(v) {
+  const id = clip(v, 60);
+  if (id && !(id in initiativeNames())) throw new Error("No initiative with id " + id + " (get ids from list_initiatives)");
+  return id;
+}
 
 function summarize(from, to) {
   const totals = { days: 0, focusBlocks: 0, interruptions: 0, focusHours: 0, meetingHours: 0, water: 0, walks: 0, standupDays: 0 };
@@ -348,35 +367,46 @@ const TOOLS = [
   },
   {
     name: "list_tasks",
-    description: "List tasks on the task board, optionally filtered by status (" + TASK_STATUSES.join(", ") + ") or group.",
-    inputSchema: { type: "object", properties: { status: { type: "string", enum: TASK_STATUSES }, group: { type: "string" } } },
+    description: "List tasks on the task board, optionally filtered by status (" + TASK_STATUSES.join(", ") + "), group or initiative (an initiative id from list_initiatives). Each task carries the id of its initiative (empty when it has none) and that initiative's name.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        status: { type: "string", enum: TASK_STATUSES }, group: { type: "string" },
+        initiative: { type: "string", description: "Initiative id: only the tasks linked to it" }
+      }
+    },
     run: (a) => {
       oneOf(a.status, TASK_STATUSES, "status");
       const doc = readObj(TASKS_KEY) || { tasks: [] };
+      const names = initiativeNames();
       return arr(doc.tasks)
-        .filter(t => (!a.status || t.status === a.status) && (!a.group || String(t.group).toLowerCase() === String(a.group).toLowerCase()));
+        .filter(t => (!a.status || t.status === a.status) && (!a.group || String(t.group).toLowerCase() === String(a.group).toLowerCase())
+          && (!a.initiative || String(t.initiative || "") === String(a.initiative)))
+        .map(t => Object.assign({}, t, { initiative: t.initiative || "", initiativeName: names[t.initiative] || "" }));
     }
   },
   {
     name: "add_task",
-    description: "Add a task to the task board. Status defaults to backlog, priority to medium.",
+    description: "Add a task to the task board. Status defaults to backlog, priority to medium. Pass initiative (an id from list_initiatives) to put the task under that initiative.",
     inputSchema: {
       type: "object",
       properties: {
         title: { type: "string" }, notes: { type: "string" }, group: { type: "string" },
         status: { type: "string", enum: TASK_STATUSES }, priority: { type: "string", enum: TASK_PRIORITIES },
+        initiative: { type: "string", description: "Initiative id the task belongs to" },
         due: { type: "string", description: "YYYY-MM-DD" },
         subtasks: { type: "array", items: { type: "string" } }
       },
       required: ["title"]
     },
     run: (a) => {
-      const doc = readObj(TASKS_KEY) || { version: 2, tasks: [] };
+      const doc = readObj(TASKS_KEY) || { version: 3, tasks: [] };
       const task = {
         id: newId("t"), title: need(a.title, "title").slice(0, 300), notes: String(a.notes || "").slice(0, 2000),
         status: oneOf(a.status, TASK_STATUSES, "status") || "backlog",
         priority: oneOf(a.priority, TASK_PRIORITIES, "priority") || "medium",
         group: String(a.group || "").trim().slice(0, 60) || "General",
+        initiative: optInitiative(a.initiative),
         due: optDate(a.due, "due"), progress: 0,
         subtasks: arr(a.subtasks).filter(s => typeof s === "string" && s.trim()).map(s => ({ id: newId("s"), title: s.trim().slice(0, 200), done: false }))
       };
@@ -393,6 +423,7 @@ const TOOLS = [
       properties: {
         id: { type: "string" }, title: { type: "string" }, notes: { type: "string" }, group: { type: "string" },
         status: { type: "string", enum: TASK_STATUSES }, priority: { type: "string", enum: TASK_PRIORITIES },
+        initiative: { type: "string", description: "Initiative id the task belongs to, or empty to unlink" },
         due: { type: "string", description: "YYYY-MM-DD, or empty to clear" },
         progress: { type: "integer", minimum: 0, maximum: 100 }
       },
@@ -407,6 +438,7 @@ const TOOLS = [
       if (a.group != null) task.group = String(a.group).trim().slice(0, 60) || "General";
       if (a.status != null) task.status = oneOf(a.status, TASK_STATUSES, "status");
       if (a.priority != null) task.priority = oneOf(a.priority, TASK_PRIORITIES, "priority");
+      if (a.initiative != null) task.initiative = optInitiative(a.initiative);
       if (a.due != null) task.due = optDate(a.due, "due");
       if (a.progress != null) task.progress = Math.max(0, Math.min(100, Number(a.progress) || 0));
       saveObj(TASKS_KEY, doc);
@@ -624,15 +656,105 @@ async function jenkinsProxy(res, upstreamPath, shape) {
 }
 
 // ============================================================================
+//  GitHub + Jira — read-only proxy for the inbox page (inbox.html).
+//  One fixed request each: a GraphQL query for the token owner's open pull
+//  requests, and a JQL search for their open Jira issues. Nothing the page
+//  sends reaches the upstream request. Answers are kept for FEED_TTL_MS so a
+//  reload does not spend API quota.
+//    GITHUB_TOKEN                        classic PAT, repo scope, SSO-authorised
+//    JIRA_URL / JIRA_USER / JIRA_TOKEN   site, email, Atlassian API token
+// ============================================================================
+const FEED_TTL_MS = 30000;
+const GITHUB_API = "https://api.github.com/graphql";
+const GITHUB_QUERY = `
+  query {
+    viewer { login }
+    authored: search(query: "is:pr is:open author:@me archived:false sort:updated-desc", type: ISSUE, first: 50) { nodes { ...pr } }
+    review: search(query: "is:pr is:open review-requested:@me archived:false sort:updated-desc", type: ISSUE, first: 50) { nodes { ...pr } }
+  }
+  fragment pr on PullRequest {
+    number title url isDraft updatedAt reviewDecision baseRefName headRefName
+    repository { nameWithOwner } author { login }
+    commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+  }`;
+const JIRA_JQL = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC";
+const JIRA_SEARCH_PATH = "/rest/api/3/search/jql?maxResults=100&fields=summary,status,issuetype,priority,updated,parent&jql=" + encodeURIComponent(JIRA_JQL);
+// "Merged" sits in an in-progress category on this board but counts as done.
+const JIRA_DONE_STATUSES = ["merged"];
+
+const missingEnv = (keys) => keys.filter(k => !process.env[k]);
+const upstreamError = (msg) => Object.assign(new Error(msg), { upstream: true });
+
+function shapePull(n) {
+  const last = arr(n.commits && n.commits.nodes)[0];
+  const rollup = last && last.commit && last.commit.statusCheckRollup;
+  return {
+    number: n.number, title: String(n.title || ""), url: String(n.url || ""), draft: !!n.isDraft,
+    updated: n.updatedAt, review: n.reviewDecision || "", checks: rollup ? rollup.state : "",
+    repo: n.repository ? n.repository.nameWithOwner : "", author: n.author ? n.author.login : "",
+    base: n.baseRefName || "", head: n.headRefName || ""
+  };
+}
+async function githubPulls() {
+  const res = await fetch(GITHUB_API, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${process.env.GITHUB_TOKEN}`, "Content-Type": "application/json", "User-Agent": "tarmac-dashboard" },
+    body: JSON.stringify({ query: GITHUB_QUERY }),
+    signal: AbortSignal.timeout(20000)
+  });
+  if (!res.ok) throw upstreamError(`GitHub answered HTTP ${res.status}` + (res.status === 401 ? " (check GITHUB_TOKEN)" : ""));
+  const body = await res.json();
+  if (!body.data) throw upstreamError("GitHub: " + ((arr(body.errors)[0] || {}).message || "no data"));
+  const pulls = (part) => arr(part && part.nodes).filter(n => n && n.number).map(shapePull);
+  return { login: body.data.viewer ? body.data.viewer.login : "", authored: pulls(body.data.authored), review: pulls(body.data.review) };
+}
+async function jiraIssues() {
+  const base = process.env.JIRA_URL.replace(/\/+$/, "");
+  const auth = Buffer.from(`${process.env.JIRA_USER}:${process.env.JIRA_TOKEN}`).toString("base64");
+  const res = await fetch(base + JIRA_SEARCH_PATH, {
+    method: "GET",
+    headers: { Authorization: `Basic ${auth}`, Accept: "application/json" },
+    signal: AbortSignal.timeout(20000)
+  });
+  if (!res.ok) throw upstreamError(`Jira answered HTTP ${res.status}` + (res.status === 401 ? " (check JIRA_USER / JIRA_TOKEN)" : ""));
+  const body = await res.json();
+  const issues = arr(body.issues).filter(i => i && i.key && i.fields).map(i => {
+    const f = i.fields, status = f.status || {};
+    return {
+      key: String(i.key), summary: String(f.summary || ""), status: String(status.name || ""),
+      category: (status.statusCategory && status.statusCategory.key) || "", type: f.issuetype ? f.issuetype.name : "",
+      priority: f.priority ? f.priority.name : "", updated: f.updated || "", parent: f.parent ? String(f.parent.key) : ""
+    };
+  }).filter(i => !JIRA_DONE_STATUSES.includes(i.status.toLowerCase()));
+  return { base, issues };
+}
+// Always answers 200: the page shows { ok: false } as a banner. ?fresh=1 skips the short cache.
+const feedCache = {};
+async function feedProxy(res, name, missing, load, fresh) {
+  if (missing.length) return sendJson(res, 200, { ok: false, missing });
+  const hit = feedCache[name];
+  if (hit && !fresh && Date.now() - hit.at < FEED_TTL_MS) return sendJson(res, 200, { ok: true, data: hit.data });
+  try {
+    const data = await load();
+    feedCache[name] = { at: Date.now(), data };
+    sendJson(res, 200, { ok: true, data });
+  } catch (e) {
+    // Message only: never echo headers, tokens or the request URL.
+    sendJson(res, 200, { ok: false, error: e.upstream ? e.message : `Could not reach ${name} (${(e.cause && e.cause.code) || e.name})` });
+  }
+}
+
+// ============================================================================
 //  HTTP
 // ============================================================================
 // Pages are served from the repo as-is, with the saved documents and the sync
 // client (server/sync-client.js) injected at the top of <head> — so the HTML
 // files themselves carry no server code and keep working from file://.
 const PAGES = {
-  "/": "index.html", "/index.html": "index.html", "/tasks.html": "tasks.html",
-  "/releases.html": "releases.html", "/initiatives.html": "initiatives.html",
-  "/deployments.html": "deployments.html", "/history.html": "server/history.html"
+  "/": "index.html", "/index.html": "index.html", "/work.html": "work.html",
+  "/tasks.html": "tasks.html", "/initiatives.html": "initiatives.html",   // old addresses: stubs that go to work.html
+  "/releases.html": "releases.html",
+  "/inbox.html": "inbox.html", "/deployments.html": "deployments.html", "/history.html": "server/history.html"
 };
 
 // '<' could close the <script>; U+2028 / U+2029 are legal in JSON but end a line in JS.
@@ -767,11 +889,23 @@ async function handle(req, res) {
   if (method === "GET" && route === "/api/search") return sendJson(res, 200, search(url.searchParams.get("q"), url.searchParams.get("limit")));
   if (method === "GET" && route === "/api/daily") return sendJson(res, 200, dailyRows(url.searchParams.get("from"), url.searchParams.get("to")));
   if (method === "POST" && route === "/api/backup") return sendJson(res, 200, { file: backupNow() });
+  // Clean stop for "tarmac.cmd stop": answer first, then close the database and exit.
+  if (method === "POST" && route === "/api/shutdown") {
+    sendJson(res, 200, { ok: true });
+    setTimeout(() => { try { db.close(); } catch (e) { /* already closed */ } process.exit(0); }, 150);
+    return;
+  }
   if (method === "GET" && route === "/api/builds") {
     return jenkinsProxy(res, BUILDS_PATH, d => ({ job: JENKINS_JOB, base: jenkinsBase(), builds: d.builds || [] }));
   }
   if (method === "GET" && route === "/api/queue") {
     return jenkinsProxy(res, QUEUE_PATH, d => ({ items: (d.items || []).filter(i => i.task && i.task.name === JENKINS_JOB) }));
+  }
+  if (method === "GET" && route === "/api/github/pulls") {
+    return feedProxy(res, "GitHub", missingEnv(["GITHUB_TOKEN"]), githubPulls, url.searchParams.has("fresh"));
+  }
+  if (method === "GET" && route === "/api/jira/issues") {
+    return feedProxy(res, "Jira", missingEnv(["JIRA_URL", "JIRA_USER", "JIRA_TOKEN"]), jiraIssues, url.searchParams.has("fresh"));
   }
 
   if (route === "/api/history" && method === "GET") {
@@ -849,6 +983,8 @@ function serve() {
     console.log(`data    →  ${DB_PATH}`);
     const missing = jenkinsMissing();
     if (missing.length) console.log(`deploys →  off, missing ${missing.join(", ")} (set in .env or the environment)`);
+    const inboxMissing = missingEnv(["GITHUB_TOKEN", "JIRA_URL", "JIRA_USER", "JIRA_TOKEN"]);
+    if (inboxMissing.length) console.log(`inbox   →  partly off, missing ${inboxMissing.join(", ")} (set in .env or the environment)`);
   });
   // A browser may try IPv6 first for a localhost name; listen there too when available.
   http.createServer(onRequest).on("error", () => {}).listen(PORT, "::1");
