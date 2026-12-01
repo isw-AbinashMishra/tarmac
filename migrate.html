@@ -7,40 +7,174 @@
 <!--
   One-time helper for moving to the optional local server (see README, "Local
   server"). Open this file the same way you open index.html today (file://):
-  it reads the three tarmac keys from this browser's storage and downloads
-  them as one file, which `node server/server.js import <file>` loads.
+  it reads the tarmac keys from this browser's storage and downloads them as
+  one file, which `node server/server.js import <file>` loads.
   It only reads; nothing in your browser storage is changed.
+  It uses the shared design tokens (same block as the other pages) but not the
+  shell: it is a one-off utility, not a page of the app.
 -->
 <style>
-  body { font: 15px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; max-width: 640px; margin: 48px auto; padding: 0 16px; }
-  button { font: inherit; padding: 8px 16px; border-radius: 8px; border: 1px solid #888; cursor: pointer; }
-  code { background: rgba(127,127,127,.18); padding: 1px 5px; border-radius: 4px; }
-  li { margin: 4px 0; }
+  /* ========================================================================
+     tarmac ui — a vanilla port of shadcn/ui (zinc base, new-york sizing).
+     Design tokens are HSL triples, used as hsl(var(--token)) or
+     hsl(var(--token) / .5). Light is the default in :root; html.dark overrides.
+     The accent colour (html[data-accent]) only moves --primary / --ring.
+     This token block and the "tarmac shell" block below are the same in every
+     page: change them in all pages together.
+     ===================================================================== */
+  :root {
+    color-scheme: light;
+    --background: 0 0% 98%;
+    --foreground: 240 10% 3.9%;
+    --card: 0 0% 100%;
+    --card-foreground: 240 10% 3.9%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 10% 3.9%;
+    --primary: 240 5.9% 10%;
+    --primary-foreground: 0 0% 98%;
+    --secondary: 240 4.8% 95.9%;
+    --secondary-foreground: 240 5.9% 10%;
+    --muted: 240 4.8% 95.9%;
+    --muted-foreground: 240 3.8% 42%;
+    --accent: 240 4.8% 95.9%;
+    --accent-foreground: 240 5.9% 10%;
+    --border: 240 5.9% 90%;
+    --input: 240 5.9% 86%;
+    --ring: 240 5.9% 10%;
+
+    --ok: 142 72% 29%;
+    --warn: 32 95% 40%;
+    --danger: 0 72% 51%;
+
+    --radius: 0.5rem;
+    --shadow-sm: 0 1px 2px 0 hsl(240 6% 10% / .05);
+    --shadow: 0 1px 3px 0 hsl(240 6% 10% / .07), 0 1px 2px -1px hsl(240 6% 10% / .07);
+    --shadow-lg: 0 10px 15px -3px hsl(240 6% 10% / .1), 0 4px 6px -4px hsl(240 6% 10% / .1);
+    --shadow-xl: 0 20px 25px -5px hsl(240 6% 10% / .14), 0 8px 10px -6px hsl(240 6% 10% / .12);
+  }
+  html.dark {
+    color-scheme: dark;
+    --background: 240 10% 3.9%;
+    --foreground: 0 0% 98%;
+    --card: 240 6% 6.5%;
+    --card-foreground: 0 0% 98%;
+    --popover: 240 6% 6.5%;
+    --popover-foreground: 0 0% 98%;
+    --primary: 0 0% 98%;
+    --primary-foreground: 240 5.9% 10%;
+    --secondary: 240 3.7% 15.9%;
+    --secondary-foreground: 0 0% 98%;
+    --muted: 240 3.7% 15.9%;
+    --muted-foreground: 240 5% 64.9%;
+    --accent: 240 3.7% 15.9%;
+    --accent-foreground: 0 0% 98%;
+    --border: 240 3.7% 15.9%;
+    --input: 240 3.7% 22%;
+    --ring: 240 4.9% 83.9%;
+
+    --ok: 142 65% 48%;
+    --warn: 36 90% 60%;
+    --danger: 0 84% 66%;
+
+    --shadow-sm: 0 1px 2px 0 hsl(0 0% 0% / .4);
+    --shadow: 0 1px 3px 0 hsl(0 0% 0% / .5), 0 1px 2px -1px hsl(0 0% 0% / .5);
+    --shadow-lg: 0 10px 15px -3px hsl(0 0% 0% / .55), 0 4px 6px -4px hsl(0 0% 0% / .5);
+    --shadow-xl: 0 20px 25px -5px hsl(0 0% 0% / .6), 0 8px 10px -6px hsl(0 0% 0% / .55);
+  }
+  /* Accent presets (Profile → Appearance). "zinc" is the neutral default above. */
+  html[data-accent="green"]  { --primary: 120 100% 30%; --primary-foreground: 0 0% 100%; --ring: 120 100% 30%; }
+  html[data-accent="blue"]   { --primary: 221 83% 53%;  --primary-foreground: 210 40% 98%; --ring: 221 83% 53%; }
+  html[data-accent="violet"] { --primary: 262 83% 58%;  --primary-foreground: 210 20% 98%; --ring: 262 83% 58%; }
+  html[data-accent="rose"]   { --primary: 347 77% 50%;  --primary-foreground: 356 100% 97%; --ring: 347 77% 50%; }
+  html[data-accent="orange"] { --primary: 21 90% 48%;   --primary-foreground: 60 9% 98%; --ring: 21 90% 48%; }
+  html.dark[data-accent="green"]  { --primary: 120 75% 42%; --primary-foreground: 120 100% 5%; --ring: 120 75% 42%; }
+  html.dark[data-accent="blue"]   { --primary: 217 91% 60%; --primary-foreground: 222 47% 11%; --ring: 217 91% 60%; }
+  html.dark[data-accent="violet"] { --primary: 263 75% 62%; --primary-foreground: 0 0% 100%; --ring: 263 75% 62%; }
+  html.dark[data-accent="rose"]   { --primary: 347 80% 58%; --primary-foreground: 0 0% 100%; --ring: 347 80% 58%; }
+  html.dark[data-accent="orange"] { --primary: 24 95% 55%;  --primary-foreground: 20 60% 8%; --ring: 24 95% 55%; }
+
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 48px 16px; background: hsl(var(--background)); color: hsl(var(--foreground));
+    font: 14px/1.5 "Outfit", ui-sans-serif, system-ui, "Segoe UI", Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased; }
+  :focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
+  .card { max-width: 560px; margin: 0 auto; padding: 24px; background: hsl(var(--card));
+    border: 1px solid hsl(var(--border)); border-radius: calc(var(--radius) + 4px); box-shadow: var(--shadow-sm); }
+  .brand { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 16px;
+    font-size: 15px; font-weight: 600; letter-spacing: -0.02em; color: inherit; text-decoration: none; }
+  .mark { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px;
+    background: hsl(var(--primary)); color: hsl(var(--primary-foreground)); font-size: 14px; font-weight: 700; line-height: 1; }
+  h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.015em; }
+  p { margin: 12px 0 0; font-size: 13px; color: hsl(var(--muted-foreground)); }
+  h1 + p { margin-top: 4px; }
+  .label { margin-top: 20px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+  ul { list-style: none; margin: 8px 0 16px; padding: 0; display: grid; gap: 6px; }
+  li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; padding: 6px 12px;
+    font-size: 13px; background: hsl(var(--background)); border: 1px solid hsl(var(--border));
+    border-radius: calc(var(--radius) - 2px); }
+  .badge { font-size: 11px; font-weight: 600; line-height: 1; white-space: nowrap; padding: 3px 8px;
+    border-radius: calc(var(--radius) - 2px); border: 1px solid hsl(var(--border));
+    background: hsl(var(--secondary)); color: hsl(var(--muted-foreground)); }
+  .badge--ok { color: hsl(var(--ok)); border-color: hsl(var(--ok) / .3); background: hsl(var(--ok) / .1); }
+  button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 36px; padding: 0 14px;
+    font: inherit; font-size: 13px; font-weight: 500; white-space: nowrap; cursor: pointer;
+    border: 1px solid transparent; border-radius: calc(var(--radius) - 2px); box-shadow: var(--shadow-sm);
+    background: hsl(var(--primary)); color: hsl(var(--primary-foreground)); transition: background .12s ease; }
+  button:hover { background: hsl(var(--primary) / .9); }
+  button:disabled { opacity: .5; pointer-events: none; }
+  button svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere;
+    padding: 1px 5px; border-radius: 4px; background: hsl(var(--muted)); border: 1px solid hsl(var(--border));
+    color: hsl(var(--foreground)); }
+  p.cmd { margin-top: 8px; }
+  p.cmd code { display: block; padding: 10px 12px; border-radius: calc(var(--radius) - 2px); }
 </style>
 </head>
 <body>
-  <h1>Move tarmac data to the local server</h1>
-  <p>Found in this browser:</p>
-  <ul id="found"></ul>
-  <p><button id="go">Download tarmac-migration.json</button></p>
-  <p>Then, in the tarmac folder, run:</p>
-  <p><code>node server/server.js import &lt;path to tarmac-migration.json&gt;</code></p>
-  <p>and open <code>http://tarmac.localhost:8765</code>.</p>
+  <main class="card">
+    <a class="brand" href="index.html" title="tarmac home"><span class="mark">t</span>tarmac</a>
+    <h1>Move tarmac data to the local server</h1>
+    <p>A one-time step. It only reads this browser's storage; nothing here is changed.</p>
+    <p class="label">Found in this browser</p>
+    <ul id="found"></ul>
+    <button id="go" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>Download tarmac-migration.json</button>
+    <p>Then, in the tarmac folder, run:</p>
+    <p class="cmd"><code>node server/server.js import &lt;path to tarmac-migration.json&gt;</code></p>
+    <p>and open <code>http://tarmac.localhost:8765</code>.</p>
+  </main>
 
 <script>
 (function () {
   "use strict";
-  const KEYS = { "tarmac:state": "Dashboard", "tarmac:tasks": "Task board", "tarmac:releases": "Release calendar", "tarmac:initiatives": "Initiatives" };
+  // Tasks and initiatives are the two documents of the Work page (work.html).
+  const KEYS = { "tarmac:state": "Dashboard", "tarmac:tasks": "Work: task board", "tarmac:releases": "Release calendar", "tarmac:initiatives": "Work: initiatives" };
   const docs = {};
   const found = document.getElementById("found");
   Object.keys(KEYS).forEach(key => {
     let raw = null;
     try { raw = localStorage.getItem(key); } catch (e) { /* storage blocked */ }
     const li = document.createElement("li");
-    li.textContent = KEYS[key] + ": " + (raw ? Math.ceil(raw.length / 1024) + " KB" : "nothing saved");
+    const name = document.createElement("span"), size = document.createElement("span");
+    name.textContent = KEYS[key];
+    size.className = raw ? "badge badge--ok" : "badge";
+    size.textContent = raw ? Math.ceil(raw.length / 1024) + " KB" : "nothing saved";
+    li.append(name, size);
     found.appendChild(li);
     if (raw) docs[key] = raw;
   });
+
+  // Theme and accent follow the dashboard's saved state (read-only), like every other page.
+  function applyTheme() {
+    let dash = {};
+    try { dash = JSON.parse(docs["tarmac:state"] || "null") || {}; } catch (e) { /* corrupt: keep the defaults */ }
+    const theme = dash.theme || "system";
+    const accent = dash.profile && dash.profile.accent;
+    const root = document.documentElement;
+    root.classList.toggle("dark", theme === "dark" || (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches));
+    root.setAttribute("data-accent", ["zinc", "green", "blue", "violet", "rose", "orange"].includes(accent) ? accent : "green");
+  }
+  applyTheme();
 
   const go = document.getElementById("go");
   if (!Object.keys(docs).length) go.disabled = true;
