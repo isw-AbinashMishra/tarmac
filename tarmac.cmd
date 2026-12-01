@@ -5,10 +5,10 @@ set "PORT=8765"
 if not "%TARMAC_PORT%"=="" set "PORT=%TARMAC_PORT%"
 netstat -ano | findstr /R /C:"127.0.0.1:%PORT% .*LISTENING" >nul
 if not errorlevel 1 (
-  start "" "http://127.0.0.1:%PORT%/"
+  start "" "http://tarmac.localhost:%PORT%/"
   exit /b
 )
 title tarmac server
-start "" "http://127.0.0.1:%PORT%/"
+start "" "http://tarmac.localhost:%PORT%/"
 node serverserver.js
 pause

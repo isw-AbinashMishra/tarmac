@@ -2,7 +2,7 @@
 // ============================================================================
 //  tarmac local server — optional. The pages still work from file:// without it.
 //
-//  What it adds when you open http://127.0.0.1:8765 instead of the file:
+//  What it adds when you open http://tarmac.localhost:8765 instead of the file:
 //    - every save lands in a SQLite file on disk (not only in Chrome's storage)
 //    - day-scoped data is archived forever (the page still prunes at 30 days)
 //    - full-text search across tasks, notes, decisions, snippets, achievements
@@ -40,10 +40,14 @@ const { DatabaseSync } = require("node:sqlite");
 
 const ROOT = path.resolve(__dirname, "..");
 const PORT = Number(process.env.TARMAC_PORT) || 8765;
-// The one address the pages are served from. localStorage is per-origin, so
-// "localhost" is redirected here rather than served.
+// HOST is where the server listens. SITE_HOST is the one name the pages are served
+// under: browsers resolve *.localhost to this machine by themselves. Windows and
+// Node do not, so the API and /mcp also answer on 127.0.0.1 for scripts and Claude.
+// localStorage is per-origin, so a page asked for under any other name is handed
+// off to SITE (see "handoff") rather than served.
 const HOST = "127.0.0.1";
-const SITE = `http://${HOST}:${PORT}`;
+const SITE_HOST = "tarmac.localhost";
+const SITE = `http://${SITE_HOST}:${PORT}`;
 const DATA_DIR = process.env.TARMAC_DATA ||
   path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), ".local", "share"), "tarmac");
 const DB_PATH = path.join(DATA_DIR, "tarmac.db");
@@ -647,6 +651,55 @@ function servePage(res, file) {
   res.end(out);
 }
 
+// A page was asked for under another name (127.0.0.1, localhost). That origin's
+// browser storage may hold documents the server has never seen, so this small
+// page posts them to /api/handoff before going to the same page on SITE. It
+// remembers what it sent, and sends a document again only if it changed.
+function serveHandoff(res, reqUrl) {
+  const cfg = JSON.stringify({ to: SITE + reqUrl, keys: DOC_KEYS })
+    .replace(/[<\u2028\u2029]/g, (c) => UNICODE_ESCAPE + c.charCodeAt(0).toString(16).padStart(4, '0'));
+  const html = `<!doctype html><meta charset="utf-8"><title>tarmac</title>
+<body style="font:14px system-ui,sans-serif;padding:24px"><p id="msg">Opening ${SITE_HOST}…</p>
+<script>
+(function () {
+  var cfg = ${cfg}, MARK = "tarmac-sync:handoff";
+  var go = function () { location.replace(cfg.to); };
+  var ls; try { ls = window.localStorage; } catch (e) { return go(); }
+  var print = function (v) { for (var h = 5381, i = 0; i < v.length; i++) h = (h * 33 + v.charCodeAt(i)) | 0; return v.length + ":" + h; };
+  var sent = {}; try { sent = JSON.parse(ls.getItem(MARK) || "{}") || {}; } catch (e) { sent = {}; }
+  var docs = {}, any = false;
+  cfg.keys.forEach(function (k) {
+    var v = ls.getItem(k);
+    if (v != null && sent[k] !== print(v)) { docs[k] = v; sent[k] = print(v); any = true; }
+  });
+  if (!any) return go();
+  fetch("/api/handoff", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ docs: docs }) })
+    .then(function (r) { if (!r.ok) throw new Error(r.status); ls.setItem(MARK, JSON.stringify(sent)); go(); })
+    .catch(function () {
+      document.getElementById("msg").textContent = "Could not hand the data in this browser to the tarmac server. Reload to try again.";
+    });
+})();
+${"<"}/script>`;
+  res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+  res.end(html);
+}
+
+// What the handoff page found. The server's copy stays current when it has one;
+// a different copy from the browser is kept in history, never dropped.
+function acceptHandoff(docs) {
+  const out = {};
+  Object.keys(docs || {}).forEach(key => {
+    const json = docs[key];
+    if (!DOC_KEYS.includes(key) || typeof json !== "string") return;
+    try { JSON.parse(json); } catch (e) { out[key] = "skipped: not JSON"; return; }
+    const cur = getDoc(key);
+    if (!cur) { writeDoc(key, json, "handoff"); out[key] = "adopted"; }
+    else if (cur.json !== json) { snapshot(key, json, cur.rev, "handoff"); out[key] = "kept in history"; }
+    else out[key] = "same";
+  });
+  return out;
+}
+
 function sendJson(res, status, obj) {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
   res.end(JSON.stringify(obj));
@@ -667,10 +720,10 @@ function readJson(req) {
   });
 }
 
-// Local only: reject anything that isn't addressed to localhost (DNS rebinding)
+// Local only: reject anything that isn't addressed to this machine by name (DNS rebinding)
 // or that comes from another site's page (cross-site requests carry an Origin).
 function isLocalRequest(req) {
-  const hosts = [`localhost:${PORT}`, `127.0.0.1:${PORT}`, `[::1]:${PORT}`];
+  const hosts = [`${SITE_HOST}:${PORT}`, `localhost:${PORT}`, `127.0.0.1:${PORT}`, `[::1]:${PORT}`];
   if (!hosts.includes(req.headers.host || "")) return false;
   const origin = req.headers.origin;
   return !origin || hosts.some(h => origin === "http://" + h);
@@ -705,9 +758,9 @@ async function handle(req, res) {
   const route = url.pathname, method = req.method;
 
   if (method === "GET" && PAGES[route]) {
-    // One origin only: localStorage is per-origin, so 127.0.0.1 and localhost must not both be used.
-    if ((req.headers.host || "").startsWith(HOST + ":")) return servePage(res, PAGES[route]);
-    res.writeHead(302, { Location: SITE + req.url }); return res.end();
+    // One origin only: localStorage is per-origin, so pages are served under SITE alone.
+    if ((req.headers.host || "") === `${SITE_HOST}:${PORT}`) return servePage(res, PAGES[route]);
+    return serveHandoff(res, req.url);
   }
   if (method === "GET" && route === "/api/health") return sendJson(res, 200, health());
   if (method === "GET" && route === "/api/events") return openStream(req, res);
@@ -731,6 +784,11 @@ async function handle(req, res) {
     const h = db.prepare("SELECT key, json FROM doc_history WHERE id = ?").get(Number(restore[1]));
     if (!h) return sendJson(res, 404, { error: "no such version" });
     return sendJson(res, 200, writeDoc(h.key, h.json, "restore", { keep: "before-restore" }));
+  }
+
+  if (route === "/api/handoff" && method === "POST") {
+    const b = await readJson(req);
+    return sendJson(res, 200, acceptHandoff(b && b.docs));
   }
 
   // A copy the page wants kept but not made current (it lost a conflict).
@@ -787,11 +845,12 @@ function serve() {
   });
   main.listen(PORT, HOST, () => {
     console.log(`tarmac  →  ${SITE}`);
+    console.log(`mcp     →  http://${HOST}:${PORT}/mcp`);
     console.log(`data    →  ${DB_PATH}`);
     const missing = jenkinsMissing();
     if (missing.length) console.log(`deploys →  off, missing ${missing.join(", ")} (set in .env or the environment)`);
   });
-  // "localhost" may resolve to IPv6 first; listen there too so it can be redirected.
+  // A browser may try IPv6 first for a localhost name; listen there too when available.
   http.createServer(onRequest).on("error", () => {}).listen(PORT, "::1");
 
   setInterval(() => broadcast({ ping: 1 }), 25000).unref();   // keep idle streams open

@@ -205,7 +205,7 @@
   // ── versions ───────────────────────────────────────────────────────────
   const REASONS = {
     auto: "automatic", conflict: "unsaved copy from a clash", delete: "before a reset", mcp: "before a change by Claude",
-    "before-restore": "before a restore", "before-import": "before an import"
+    "before-restore": "before a restore", "before-import": "before an import", handoff: "copy from the old address"
   };
   function loadVersions() {
     api("/api/history?key=" + encodeURIComponent($("#doc").value)).then(rows => {

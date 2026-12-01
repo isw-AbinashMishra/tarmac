@@ -46,7 +46,7 @@ Open `index.html` in Chrome. That's it.
 ## Local server (optional)
 
 Opening the files directly keeps working exactly as before. Running the small server
-in `server/` and opening `http://127.0.0.1:8765` instead adds:
+in `server/` and opening `http://tarmac.localhost:8765` instead adds:
 
 | You get                    | How                                                                 |
 | -------------------------- | ------------------------------------------------------------------- |
@@ -72,8 +72,14 @@ stops it) and opens the dashboard. Or run it yourself:
 node server/server.js
 ```
 
-Then use `http://127.0.0.1:8765` as your homepage instead of the `file://` address.
-(`localhost:8765` redirects there, so the browser only ever keeps one copy of the data.)
+Then use `http://tarmac.localhost:8765` as your homepage instead of the `file://` address.
+Chrome, Edge and Firefox resolve any `*.localhost` name to your own machine, so nothing
+needs adding to the hosts file. The port stays: port 80 belongs to Windows/IIS.
+
+Opening a page as `127.0.0.1:8765` or `localhost:8765` sends you to the same page on
+`tarmac.localhost:8765`. On the way, anything that browser stored under the old address
+is handed to the server: it becomes the saved copy if the server had none, and is kept
+under History → Versions if the server already had a different one.
 To start it automatically at sign-in (Windows):
 
 ```
@@ -84,12 +90,12 @@ powershell -ExecutionPolicy Bypass -File server\install-autostart.ps1
 
 ### Move your existing data across (once)
 
-The `file://` pages and `http://127.0.0.1:8765` are different sites to Chrome, so
+The `file://` pages and `http://tarmac.localhost:8765` are different sites to Chrome, so
 they don't share storage.
 
 1. Open `migrate.html` the way you open `index.html` today and click **Download**.
 2. `node server/server.js import <path to tarmac-migration.json>`
-3. Open `http://127.0.0.1:8765`.
+3. Open `http://tarmac.localhost:8765`.
 
 `import` also accepts a single page's own Export file. From then on, use the
 server address; the `file://` copy keeps its old data and no longer changes.
@@ -103,6 +109,9 @@ History → Versions.
 ```
 claude mcp add --transport http --scope user tarmac http://127.0.0.1:8765/mcp
 ```
+
+(The numeric address on purpose: Windows and Node do not resolve `tarmac.localhost`,
+only browsers do.)
 
 ### Good to know
 
