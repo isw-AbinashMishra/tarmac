@@ -746,6 +746,16 @@
     .spark-legend { display: flex; gap: 12px; justify-content: center; font-size: 11px;
       color: hsl(var(--muted-foreground)); margin-top: 8px; }
     .spark-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; }
+
+    /* --- Claude usage ------------------------------------------------------ */
+    .cu-note { font-size: 11px; color: hsl(var(--muted-foreground)); }
+    .spark7 .day .b.cu { background: hsl(var(--primary)); }
+    .cu-head { font-size: 12px; font-weight: 700; margin: 14px 0 4px; }
+    .cu-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 8px; padding: 4px 0; font-size: 13px; }
+    .cu-row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .cu-row .amt { font-variant-numeric: tabular-nums; color: hsl(var(--muted-foreground)); }
+    .cu-row .track { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: hsl(var(--secondary)); }
+    .cu-row .track i { display: block; height: 100%; border-radius: 2px; background: hsl(var(--primary)); }
     .cal-nav { display: flex; align-items: center; gap: 4px; }
     .cal-nav .cal-label { font-size: 13px; font-weight: 600; min-width: 108px; text-align: center; }
     .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
@@ -1109,7 +1119,7 @@
       // Which applets are shown, and in what order (top-to-bottom).
       applets: {
         order: [
-          "clock", "calendar", "releases", "workday", "quota", "deepwork", "tally", "water", "walks", "capacity", "todo",
+          "clock", "calendar", "releases", "workday", "quota", "claude", "deepwork", "tally", "water", "walks", "capacity", "todo",
           "standup", "blockers", "bookmarks", "snippets", "decisions", "achievements", "inprogress", "quotes"
         ],
         disabled: []   // e.g. ["decisions"] to hide the decision log
@@ -2301,6 +2311,108 @@
                 </li>`).join("")}</ul>
             </div>`;
         }).join("");
+      }
+    });
+
+    // ---- Applet: Claude usage (read-only feed from the local server) ------
+    // The server reads Claude Code's transcripts and puts the result under
+    // CLAUDE_FEED_KEY (see "Feeds" in server/server.js). This card only reads
+    // it, and re-renders on the "storage" event a new feed arrives as. Opened
+    // from file:// there is no feed, so the card says how to get one.
+    const CLAUDE_FEED_KEY = "tarmac:feed:claude";
+    const CLAUDE_ROWS = 3;                 // repos / models listed before "others"
+    let claudeRange = 7;                   // days the totals and splits cover: 7 or 30
+    function readClaudeFeed() {
+      try {
+        const f = JSON.parse(localStorage.getItem(CLAUDE_FEED_KEY) || "null");
+        return f && typeof f === "object" ? f : null;
+      } catch (e) { return null; }
+    }
+    const usd = (v) => "$" + (Number(v) || 0).toLocaleString(undefined,
+      v >= 100 ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    function compactTokens(n) {
+      n = Number(n) || 0;
+      if (n >= 1e9) return (n / 1e9).toFixed(1) + "B";
+      if (n >= 1e6) return (n / 1e6).toFixed(1) + "M";
+      if (n >= 1e3) return Math.round(n / 1e3) + "k";
+      return String(n);
+    }
+    // The top CLAUDE_ROWS entries of a split, the rest folded into "others".
+    function claudeRows(list) {
+      const rows = list.slice(0, CLAUDE_ROWS), rest = list.slice(CLAUDE_ROWS);
+      if (rest.length) rows.push({ name: rest.length === 1 ? "1 other" : `${rest.length} others`, cost: rest.reduce((a, r) => a + (Number(r.cost) || 0), 0) });
+      const max = Math.max(0.01, ...rows.map(r => Number(r.cost) || 0));
+      return rows.map(r => `
+        <div class="cu-row">
+          <span class="name" title="${escapeHtml(r.name)}">${escapeHtml(String(r.name).replace(/^claude-/, ""))}</span>
+          <span class="amt">${usd(r.cost)}</span>
+          <div class="track"><i style="width:${((Number(r.cost) || 0) / max * 100).toFixed(0)}%"></i></div>
+        </div>`).join("");
+    }
+    registerApplet({
+      id: "claude", title: "Claude usage",
+      mount(card) {
+        const { head } = parts(card);
+        head.innerHTML = `<button class="btn btn--sm" data-act="range" title="Switch between the last 7 and the last 30 days"></button>`;
+        head.addEventListener("click", e => {
+          if (!e.target.closest("[data-act=range]")) return;
+          claudeRange = claudeRange === 7 ? 30 : 7;
+          renderApplet("claude");
+        });
+        window.addEventListener("storage", e => { if (e.key === CLAUDE_FEED_KEY) renderApplet("claude"); });
+      },
+      render(card) {
+        const { head, sub, body } = parts(card);
+        const feed = readClaudeFeed();
+        const days = feed && Array.isArray(feed.days) ? feed.days : [];
+        const btn = head.querySelector("[data-act=range]");
+        btn.textContent = `${claudeRange} days`;
+        btn.hidden = !days.length;
+        sub.textContent = "";
+        if (!days.length) {
+          body.innerHTML = `<p class="empty">${
+            !feed ? "Shown when tarmac runs from its local server (<code>tarmac.cmd</code>), which reads Claude Code's history on this machine."
+            : feed.status === "scanning" ? "Reading Claude Code's history. The first read takes about a minute."
+            : "No Claude Code history found on this machine."}</p>`;
+          return;
+        }
+        const today = days[days.length - 1];
+        const span = days.slice(-claudeRange);
+        const total = span.reduce((a, d) => a + (Number(d.cost) || 0), 0);
+        const active = span.filter(d => d.messages > 0).length;
+        const week = days.slice(-7);
+        const max = Math.max(0.01, ...week.map(d => Number(d.cost) || 0));
+        const spark = week.map(d => `
+          <div class="day" title="${escapeHtml(d.date)}: ${usd(d.cost)} · ${fmt(d.messages)} replies · ${compactTokens(d.output)} tokens out">
+            <div class="b cu" style="height:${((Number(d.cost) || 0) / max * 100).toFixed(0)}%"></div>
+          </div>`).join("");
+        const lbls = week.map(d => `<span>${escapeHtml(String(d.date).slice(8))}</span>`).join("");
+        const key = claudeRange === 7 ? "d7" : "d30";
+        const projects = (feed.byProject && feed.byProject[key]) || [];
+        const models = (feed.byModel && feed.byModel[key]) || [];
+        const unpriced = Array.isArray(feed.unpriced) && feed.unpriced.length
+          ? `<p class="cu-note">No price set for ${escapeHtml(feed.unpriced.join(", "))}: counted as $0.</p>` : "";
+
+        sub.textContent = `today ${usd(today.cost)}`;
+        body.innerHTML = `
+          <div class="tally-grid">
+            <div class="counter">
+              <div class="lbl">Today</div>
+              <div class="val">${usd(today.cost)}</div>
+              <div class="cu-note">${fmt(today.sessions)} session${today.sessions === 1 ? "" : "s"} · ${fmt(today.messages)} replies</div>
+            </div>
+            <div class="counter">
+              <div class="lbl">Last ${claudeRange} days</div>
+              <div class="val">${usd(total)}</div>
+              <div class="cu-note">${usd(active ? total / active : 0)} per active day</div>
+            </div>
+          </div>
+          <div class="spark7">${spark}</div>
+          <div class="spark7-lbls">${lbls}</div>
+          ${projects.length ? `<h3 class="cu-head">By repo</h3>${claudeRows(projects)}` : ""}
+          ${models.length ? `<h3 class="cu-head">By model</h3>${claudeRows(models)}` : ""}
+          <p class="cu-note" style="margin-top:10px">Estimate at API list prices, from Claude Code on this machine. Not a bill.</p>
+          ${unpriced}`;
       }
     });
 

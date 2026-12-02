@@ -3,7 +3,7 @@
   "theme": "system",
   "profile": { "name": "Your Name", "role": "Developer", "avatar": "", "accent": "green" },
   "applets": {
-    "order": ["clock", "calendar", "releases", "workday", "quota", "deepwork", "tally", "water", "walks", "capacity", "todo", "standup", "blockers", "bookmarks", "snippets", "decisions", "achievements", "inprogress", "quotes"],
+    "order": ["clock", "calendar", "releases", "workday", "quota", "claude", "deepwork", "tally", "water", "walks", "capacity", "todo", "standup", "blockers", "bookmarks", "snippets", "decisions", "achievements", "inprogress", "quotes"],
     "disabled": []
   },
   "bookmarkGroups": [
