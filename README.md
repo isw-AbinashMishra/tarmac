@@ -95,6 +95,7 @@ in `server/` and opening `http://tarmac.localhost:8765` instead adds:
 | Claude access              | An MCP endpoint so Claude can list/add/update tasks and initiatives (including which initiative a task belongs to), add achievements and decisions, search, and summarise a date range. Optional: the pages themselves never call an AI service. |
 | PR deployments             | `deployments.html`, fed by a read-only Jenkins proxy (needs `.env`). |
 | Inbox                      | `inbox.html`: your GitHub pull requests and Jira issues, fed by a read-only proxy (needs `.env`). |
+| Claude usage               | The **Claude usage** card on Home: estimated cost and tokens per day, repo and model, read from Claude Code's transcripts on this machine (`~/.claude/projects`). No token, and nothing leaves the machine. The first read takes about a minute. |
 
 The bottom-left pill shows the save status and links to **History & search**
 (`/history.html`), where all of the above lives.
@@ -187,6 +188,7 @@ Nineteen cards, all pure local state:
 | `calendar`  | Calendar                   | Month-view grid with prev/next/Today nav; today highlighted. View is transient (not persisted). |
 | `workday`   | Time left today            | Click "Start day" (or type a start time) → live countdown to end of day, using the Capacity applet's day length. |
 | `quota`     | Monthly quota burn-down    | `{label, monthlyLimit, used, resetDay}`; pace = used% vs elapsed%.|
+| `claude`    | Claude usage               | Read-only; needs the local server. Today and the last 7 or 30 days: estimated cost at API list prices, 7-day bars, split by repo and by model. Prices are `CLAUDE_PRICES` in `server/server.js`. |
 | `deepwork`  | Deep-work timer            | Pomodoro (default 50/10). Counts focus blocks + interruptions per day. |
 | `tally`     | Meeting / focus tally      | Two ± counters in 0.5 steps, ratio, rolling 7-day sparkline.     |
 | `water`     | Water                      | Daily glass target (editable via the settings button); click **+ Glass** to log one, fill bar + toast on hitting the goal. Count resets daily. |
@@ -304,7 +306,7 @@ Also config-driven via `state.applets`:
 
 ```js
 applets: {
-  order:    ["clock", "calendar", "releases", "workday", "quota", "deepwork", "tally", "water", "walks", "capacity",
+  order:    ["clock", "calendar", "releases", "workday", "quota", "claude", "deepwork", "tally", "water", "walks", "capacity",
              "todo", "standup", "blockers", "bookmarks", "snippets", "decisions", "achievements", "inprogress", "quotes"],
   disabled: []            // e.g. ["decisions"] to hide the decision log
 }

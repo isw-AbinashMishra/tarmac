@@ -100,6 +100,16 @@ rules above still hold: the pages must keep working from `file://` with no serve
   `/api/jira/issues` ("GitHub + Jira" section). Credentials come from `.env`. Keep these
   proxies read-only and to fixed upstream requests: nothing a page sends may reach the
   upstream call, and no token or upstream URL may be echoed back.
+- **Feeds are how server-side data reaches a page that may not fetch.** `publishFeed(name, obj)`
+  keeps a read-only document in memory; the sync client stores it under `tarmac:feed:<name>`
+  before the page boots and delivers a change as a `storage` event. A page only reads it
+  (see `readClaudeFeed` in `index.html`) and shows an empty state when it is absent, as it
+  always is under `file://`. Pages never write a feed key, and it is not in `DOC_KEYS`.
+- **Claude usage** (`scanClaude`, feed `claude`) reads `~/.claude/projects/**/*.jsonl` every two
+  minutes into `claude_msgs`, one row per API response keyed by message id + request id.
+  Keep that key: a response is logged once per content block, so summing lines triples the
+  totals. Rows are never deleted (Claude Code prunes its transcripts; tarmac keeps the history).
+  Cost comes from `CLAUDE_PRICES` when the feed is built, so a price change applies to all history.
 - **`POST /api/shutdown`** is how `tarmac.cmd stop` ends the server cleanly.
 - **Each page must handle a `storage` event for its own key** (re-read + re-render) —
   that is how changes from Claude/MCP or another browser appear without a reload.
@@ -124,7 +134,7 @@ Start from the `FILE MAP` comment at the top of the `<script>`, then jump with a
 - **Hero / profile sheet** → `function renderHero`, `function mountProfile`,
   `function syncSettings`, `normalizeProfile`; markup `id="profile-dlg"`.
 - **Edit an applet** → grep its id, e.g. `id: "deepwork"` (jumps to its
-  `registerApplet({...})`). Ids: `clock calendar releases quota todo deepwork tally capacity workday
+  `registerApplet({...})`). Ids: `clock calendar releases quota claude todo deepwork tally capacity workday
   standup blockers snippets decisions achievements inprogress bookmarks water walks quotes`.
 - **A CSS rule** → grep the class (e.g. `.timer`, `.bm-tile`, `.quota`, `.spark7`, `.hero`, `.sheet`).
 - **Applet helpers** by name: `computeQuota`, `editQuota`, `moveTodo`, `wireTodoDrag`,
