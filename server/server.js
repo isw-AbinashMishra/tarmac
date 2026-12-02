@@ -9,6 +9,7 @@
 //    - hourly version snapshots + a nightly backup of the whole database
 //    - an MCP endpoint (/mcp) so Claude can read and add tasks / achievements
 //    - the PR deployments page (deployments.html), via a read-only Jenkins proxy
+//    - the Claude usage card on Home, from Claude Code's transcripts on this machine
 //
 //  Zero dependencies: Node 22.5+ (built-in node:sqlite). No build step.
 //
@@ -28,7 +29,9 @@
 //    "Backups"      nightly VACUUM INTO + retention, history pruning
 //    "MCP"          tool definitions + JSON-RPC handler
 //    "Jenkins"      read-only proxy for the PR deployments page
-//    "HTTP"         routing, page injection, SSE
+//    "Feeds"        read-only documents the server computes for the pages
+//    "Claude usage" token counts and list-price cost from Claude Code's transcripts
+//    "HTTP"        routing, page injection, SSE
 //    "CLI"          import / export / backup / serve
 // ============================================================================
 "use strict";
@@ -37,6 +40,7 @@ const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
+const readline = require("node:readline");
 const { DatabaseSync } = require("node:sqlite");
 
 const ROOT = path.resolve(__dirname, "..");
@@ -88,7 +92,14 @@ const MIGRATIONS = [
      PRIMARY KEY (date, applet));
    CREATE VIRTUAL TABLE search_idx USING fts5 (
      source UNINDEXED, kind UNINDEXED, ref UNINDEXED, date UNINDEXED, title, body,
-     tokenize = 'porter unicode61');`
+     tokenize = 'porter unicode61');`,
+  // One row per Claude API response found in Claude Code's transcripts ("Claude usage").
+  `CREATE TABLE claude_msgs (
+     id TEXT PRIMARY KEY, day TEXT NOT NULL, model TEXT NOT NULL, project TEXT NOT NULL,
+     session TEXT NOT NULL, fast INTEGER NOT NULL, input INTEGER NOT NULL, output INTEGER NOT NULL,
+     cache_read INTEGER NOT NULL, cache_w5 INTEGER NOT NULL, cache_w1 INTEGER NOT NULL) WITHOUT ROWID;
+   CREATE INDEX claude_msgs_day ON claude_msgs (day);
+   CREATE TABLE claude_files (path TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime INTEGER NOT NULL);`
 ];
 
 let db;
@@ -745,6 +756,198 @@ async function feedProxy(res, name, missing, load, fresh) {
 }
 
 // ============================================================================
+//  Feeds — read-only documents the server computes and the pages only read.
+//  A feed reaches a page the same way a saved document does: it is put into
+//  localStorage (key "tarmac:feed:<name>") before the page boots, and a change
+//  arrives as a "storage" event (see sync-client.js). So a page reads a feed
+//  with no fetch() and shows an empty state under file://, where there is none.
+//  Feeds live in memory only: each one is rebuilt from its source at startup.
+// ============================================================================
+const FEED_PREFIX = "tarmac:feed:";
+const feeds = {};                 // key -> JSON string
+function publishFeed(name, obj) {
+  const key = FEED_PREFIX + name, json = JSON.stringify(obj);
+  if (feeds[key] === json) return;
+  feeds[key] = json;
+  broadcast({ feed: key });
+}
+
+// ============================================================================
+//  Claude usage — what Claude Code spent, read from its own transcripts
+//  (~/.claude/projects/**/*.jsonl). Nothing leaves this machine and no token
+//  is needed. Each API response is stored once in claude_msgs, so the history
+//  outlives Claude Code's own transcript clean-up.
+//    - A response is written to the transcript once per content block, and
+//      again in a resumed session's file: rows are keyed by message id +
+//      request id, or the totals come out about three times too high.
+//    - Only files whose size or modified time changed are read again.
+//    - Cost is an estimate at API list prices (CLAUDE_PRICES), not a bill.
+// ============================================================================
+const CLAUDE_PROJECTS = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), "projects");
+const CLAUDE_SCAN_MS = 2 * 60 * 1000;
+const CLAUDE_FEED_DAYS = 30;
+// US$ per million tokens: input, output, cache read. A cache write costs 1.25x
+// input (5-minute) or 2x input (1-hour); a cache read 0.1x input unless given.
+// Fast mode is billed at twice the standard rate. Update when prices change:
+// costs are worked out when the feed is built, so a new price applies to all history.
+const CLAUDE_PRICES = {
+  "claude-fable-5-2":  { in: 8,   out: 40,  read: 0.20 },
+  "claude-fable-5-1":  { in: 10,  out: 50,  read: 0.25 },
+  "claude-fable-5":    { in: 10,  out: 50,  read: 1 },
+  "claude-opus-5-5":   { in: 4,   out: 20,  read: 0.20 },
+  "claude-opus-5":     { in: 5,   out: 25 },
+  "claude-opus-4-8":   { in: 5,   out: 25 },
+  "claude-opus-4-7":   { in: 5,   out: 25 },
+  "claude-opus-4-6":   { in: 5,   out: 25 },
+  "claude-sonnet-5-5": { in: 2,   out: 10,  read: 0.10 },
+  "claude-sonnet-5":   { in: 2,   out: 10 },
+  "claude-sonnet-4-6": { in: 3,   out: 15 },
+  "claude-haiku-5-5":  { in: 0.1, out: 0.5 },
+  "claude-haiku-4-5":  { in: 1,   out: 5 }
+};
+const claudePrice = (model) => CLAUDE_PRICES[String(model).replace(/-\d{8}$/, "")] || null;   // ids may carry a date suffix
+// Cost in US$ of one aggregated row, or null when the model has no price here.
+function claudeCost(r) {
+  const p = claudePrice(r.model);
+  if (!p) return null;
+  const read = p.read == null ? p.in * 0.1 : p.read;
+  const usd = (r.input * p.in + r.output * p.out + r.cache_read * read + r.cache_w5 * p.in * 1.25 + r.cache_w1 * p.in * 2) / 1e6;
+  return r.fast ? usd * 2 : usd;
+}
+
+function walkJsonl(dir, out = []) {
+  let entries = [];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { return out; }
+  entries.forEach(e => {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) walkJsonl(p, out);
+    else if (e.name.endsWith(".jsonl")) out.push(p);
+  });
+  return out;
+}
+// The repo a response belongs to: the nearest folder at or above its working
+// directory that holds a .git, so a session that moved into a subfolder still
+// counts for its repo. A Claude worktree (<repo>/.claude/worktrees/<name>)
+// counts as its repo; a folder outside any repo (or gone since) goes by its own name.
+const claudeProjects = new Map();   // cwd -> name
+function claudeProject(cwd) {
+  const start = String(cwd || "").replace(/[\\/]\.claude[\\/]worktrees[\\/].*$/i, "").replace(/[\\/]+$/, "");
+  if (claudeProjects.has(start)) return claudeProjects.get(start);
+  let name = path.basename(start) || "unknown";
+  for (let dir = start, up; dir; dir = up) {
+    if (fs.existsSync(path.join(dir, ".git"))) { name = path.basename(dir) || name; break; }
+    up = path.dirname(dir);
+    if (up === dir) break;
+  }
+  claudeProjects.set(start, name);
+  return name;
+}
+const tokenCount = (v) => (Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
+
+// Every API response in one transcript, keyed by message id + request id.
+async function readClaudeFile(file) {
+  const rows = new Map();
+  const rl = readline.createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity });
+  for await (const line of rl) {
+    if (line.indexOf('"usage"') === -1) continue;
+    let o;
+    try { o = JSON.parse(line); } catch (e) { continue; }   // a line still being written
+    const m = o && o.message, u = m && m.usage;
+    if (!u || o.type !== "assistant" || !m.id || !m.model || m.model === "<synthetic>") continue;
+    const when = new Date(o.timestamp);
+    if (isNaN(when)) continue;
+    const written = tokenCount(u.cache_creation_input_tokens);
+    const w1 = Math.min(written, tokenCount((u.cache_creation || {}).ephemeral_1h_input_tokens));
+    rows.set(m.id + ":" + (o.requestId || ""), {
+      day: localDate(when), model: String(m.model), project: claudeProject(o.cwd),
+      session: String(o.sessionId || ""), fast: u.speed === "fast" ? 1 : 0,
+      input: tokenCount(u.input_tokens), output: tokenCount(u.output_tokens),
+      cache_read: tokenCount(u.cache_read_input_tokens), cache_w5: written - w1, cache_w1: w1
+    });
+  }
+  return rows;
+}
+
+// Read the transcripts that changed since the last scan, then publish the feed.
+let claudeScanning = null;
+function scanClaude() {
+  if (!claudeScanning) {
+    claudeScanning = scanClaudeOnce()
+      .catch(e => console.error("tarmac: Claude usage scan failed:", e.message))
+      .finally(() => { claudeScanning = null; });
+  }
+  return claudeScanning;
+}
+async function scanClaudeOnce() {
+  if (!fs.existsSync(CLAUDE_PROJECTS)) return publishFeed("claude", { version: 1, status: "missing" });
+  const known = new Map(db.prepare("SELECT path, size, mtime FROM claude_files").all().map(r => [r.path, r]));
+  if (!known.size) publishFeed("claude", { version: 1, status: "scanning" });   // first run reads everything: about a minute
+  else if (!feeds[FEED_PREFIX + "claude"]) publishFeed("claude", claudeFeed()); // just started: show what is stored while reading the rest
+  const putMsg = db.prepare(`INSERT INTO claude_msgs (id, day, model, project, session, fast, input, output, cache_read, cache_w5, cache_w1)
+                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                             ON CONFLICT (id) DO UPDATE SET day = excluded.day, model = excluded.model, project = excluded.project,
+                               session = excluded.session, fast = excluded.fast, input = excluded.input, output = excluded.output,
+                               cache_read = excluded.cache_read, cache_w5 = excluded.cache_w5, cache_w1 = excluded.cache_w1`);
+  const putFile = db.prepare(`INSERT INTO claude_files (path, size, mtime) VALUES (?, ?, ?)
+                              ON CONFLICT (path) DO UPDATE SET size = excluded.size, mtime = excluded.mtime`);
+  for (const file of walkJsonl(CLAUDE_PROJECTS)) {
+    let st, rows;
+    try { st = fs.statSync(file); } catch (e) { continue; }          // removed since the walk
+    const mtime = Math.floor(st.mtimeMs), old = known.get(file);
+    if (old && old.size === st.size && old.mtime === mtime) continue;
+    try { rows = await readClaudeFile(file); } catch (e) { continue; }
+    tx(() => {
+      rows.forEach((r, id) => putMsg.run(id, r.day, r.model, r.project, r.session, r.fast, r.input, r.output, r.cache_read, r.cache_w5, r.cache_w1));
+      putFile.run(file, st.size, mtime);                              // size as it was before the read: a file that grew meanwhile is read again
+    });
+  }
+  publishFeed("claude", claudeFeed());
+}
+
+// The Home card's document: the last CLAUDE_FEED_DAYS days, one entry per day,
+// plus the split by model and by repo over the last 7 and 30 days.
+function claudeFeed() {
+  const dates = [];
+  for (let i = CLAUDE_FEED_DAYS - 1; i >= 0; i--) { const d = new Date(); d.setDate(d.getDate() - i); dates.push(localDate(d)); }
+  const from = dates[0], week = dates[dates.length - 7];
+  const blank = () => ({ cost: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, messages: 0 });
+  const add = (into, r, cost) => {
+    into.cost += cost || 0; into.input += r.input; into.output += r.output;
+    into.cacheRead += r.cache_read; into.cacheWrite += r.cache_w5 + r.cache_w1; into.messages += r.n;
+  };
+  const days = {}, split = { model: { d7: {}, d30: {} }, project: { d7: {}, d30: {} } }, unpriced = new Set();
+  dates.forEach(d => { days[d] = Object.assign({ date: d, sessions: 0 }, blank()); });
+
+  db.prepare(`SELECT day, model, project, fast, sum(input) AS input, sum(output) AS output, sum(cache_read) AS cache_read,
+                     sum(cache_w5) AS cache_w5, sum(cache_w1) AS cache_w1, count(*) AS n
+              FROM claude_msgs WHERE day >= ? GROUP BY day, model, project, fast`).all(from).forEach(r => {
+    if (!days[r.day]) return;                                         // a clock set ahead: ignore
+    const cost = claudeCost(r);
+    if (cost == null) unpriced.add(r.model);
+    add(days[r.day], r, cost);
+    ["model", "project"].forEach(by => {
+      const name = r[by];
+      add(split[by].d30[name] || (split[by].d30[name] = blank()), r, cost);
+      if (r.day >= week) add(split[by].d7[name] || (split[by].d7[name] = blank()), r, cost);
+    });
+  });
+  db.prepare("SELECT day, count(DISTINCT session) AS s FROM claude_msgs WHERE day >= ? GROUP BY day").all(from)
+    .forEach(r => { if (days[r.day]) days[r.day].sessions = r.s; });
+
+  const cents = (v) => Math.round(v * 100) / 100;
+  const ranked = (map) => Object.keys(map).map(name => Object.assign({ name }, map[name], { cost: cents(map[name].cost) }))
+    .sort((a, b) => b.cost - a.cost || b.output - a.output);
+  const first = db.prepare("SELECT min(day) AS d FROM claude_msgs").get().d;
+  return {
+    version: 1, status: "ok", firstDay: first || "",
+    days: dates.map(d => Object.assign(days[d], { cost: cents(days[d].cost) })),
+    byModel: { d7: ranked(split.model.d7), d30: ranked(split.model.d30) },
+    byProject: { d7: ranked(split.project.d7), d30: ranked(split.project.d30) },
+    unpriced: [...unpriced].sort()
+  };
+}
+
+// ============================================================================
 //  HTTP
 // ============================================================================
 // Pages are served from the repo as-is, with the saved documents and the sync
@@ -765,7 +968,7 @@ function servePage(res, file) {
   const shim = fs.readFileSync(path.join(__dirname, "sync-client.js"), "utf8");
   const docs = {};
   DOC_KEYS.forEach(k => { const d = getDoc(k); if (d) docs[k] = { json: d.json, rev: d.rev }; });
-  const boot = JSON.stringify({ docs, keys: DOC_KEYS })
+  const boot = JSON.stringify({ docs, keys: DOC_KEYS, feeds })
     .replace(/[<\u2028\u2029]/g, (c) => UNICODE_ESCAPE + c.charCodeAt(0).toString(16).padStart(4, '0'));
   const inject = `<script>window.__TARMAC__=${boot};\n${shim}\n</script>`;
   const out = html.replace(/<head[^>]*>/i, (m) => m + "\n" + inject);
@@ -908,6 +1111,12 @@ async function handle(req, res) {
     return feedProxy(res, "Jira", missingEnv(["JIRA_URL", "JIRA_USER", "JIRA_TOKEN"]), jiraIssues, url.searchParams.has("fresh"));
   }
 
+  const feedRoute = route.match(/^\/api\/feeds\/([^/]+)$/);
+  if (feedRoute && method === "GET") {
+    const key = decodeURIComponent(feedRoute[1]);
+    return Object.hasOwn(feeds, key) ? sendJson(res, 200, { key, json: feeds[key] }) : sendJson(res, 404, { error: "unknown feed" });
+  }
+
   if (route === "/api/history" && method === "GET") {
     const key = url.searchParams.get("key");
     return sendJson(res, 200, db.prepare(
@@ -992,6 +1201,8 @@ function serve() {
   setInterval(() => broadcast({ ping: 1 }), 25000).unref();   // keep idle streams open
   maintenance();
   setInterval(maintenance, 30 * 60 * 1000).unref();
+  scanClaude();
+  setInterval(scanClaude, CLAUDE_SCAN_MS).unref();
 }
 
 // ============================================================================

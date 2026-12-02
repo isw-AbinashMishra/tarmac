@@ -9,6 +9,7 @@
 //    2. it watches writes to the tarmac:* keys and sends each one to the server;
 //    3. it listens for saves made elsewhere (another browser, Claude via MCP)
 //       and hands them to the page as an ordinary "storage" event.
+//  It also stores the server's read-only feeds (tarmac:feed:*) for the page to read.
 //
 //  Bookkeeping lives in localStorage under tarmac-sync:meta:
 //    { client, keys: { <key>: { rev, dirty, deleted? } } }
@@ -55,6 +56,19 @@
   var docUrl = function (k) { return "/api/docs/" + encodeURIComponent(k); };
   // Park a copy in the server's version history without making it current.
   function stash(k, json) { request("POST", "/api/stash", { key: k, json: json }).catch(function () {}); }
+
+  // ── 0. Feeds: read-only documents the server computes ───────────────────
+  // (see "Feeds" in server.js). Stored for the page to read; never sent back.
+  var FEEDS = boot.feeds || {};
+  Object.keys(FEEDS).forEach(function (k) { put(k, FEEDS[k]); });
+  function refreshFeed(k) {
+    request("GET", "/api/feeds/" + encodeURIComponent(k)).then(function (r) {
+      if (!r.ok || typeof r.data.json !== "string" || FEEDS[k] === r.data.json) return;
+      var old = get(k);
+      FEEDS[k] = r.data.json;
+      if (put(k, r.data.json)) announce(k, old, r.data.json);
+    }).catch(function () {});
+  }
 
   // What the server is known to hold, per key — lets us skip no-op saves.
   var synced = {};
@@ -181,6 +195,7 @@
     es.onerror = function () { setStatus("offline"); };        // EventSource reconnects by itself
     es.onmessage = function (ev) {
       var d; try { d = JSON.parse(ev.data); } catch (e) { return; }
+      if (d && d.feed) { refreshFeed(String(d.feed)); return; }
       if (!d || !isDoc(d.key)) return;
       var m = readMeta();
       if (d.writer === m.client || entry(m, d.key).dirty) return;   // ours, or ours is about to be pushed
